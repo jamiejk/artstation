@@ -1,3 +1,5 @@
+"""Shared setting value validators and catalog data."""
+
 import math
 
 from fastapi import HTTPException

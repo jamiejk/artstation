@@ -1,3 +1,5 @@
+"""Pure job-shape helpers: footprints, paper origins, and dip estimates."""
+
 import math
 from collections.abc import Callable
 

@@ -203,6 +203,13 @@ upstream driver.
 See [`docs/axicli-vs-direct-ebb.md`](docs/axicli-vs-direct-ebb.md) for the
 boundary, tradeoffs, and runtime-state policy.
 
+The server is modularised into single-responsibility service and handler
+modules; `server.py` is now the state/app hub rather than a monolith. It owns
+all mutable runtime state, re-exports every moved function into its flat,
+patchable namespace, mounts the static frontend assets, and registers the
+routers. See [`docs/architecture.md`](docs/architecture.md) for the module map,
+import direction, the `srv.*` namespace rule, and the frontend asset layout.
+
 ### Vendored AxiDraw pen-profile fork
 
 Normal jobs still use the installed, unmodified `axicli`. A job selects the

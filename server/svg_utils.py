@@ -1,3 +1,5 @@
+"""SVG validation and metric extraction helpers."""
+
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET

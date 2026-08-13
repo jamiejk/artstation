@@ -1,3 +1,5 @@
+"""Terminal operator console that polls /operator/next and posts /operator/continue."""
+
 import time
 import urllib.request
 import urllib.error

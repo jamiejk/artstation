@@ -1,3 +1,5 @@
+"""Ink-well keep-out analysis and auto-dip checkpoint planning."""
+
 from __future__ import annotations
 
 from pathlib import Path

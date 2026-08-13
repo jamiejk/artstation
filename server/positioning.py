@@ -1,3 +1,5 @@
+"""Pure raw/bed coordinate transforms and bed clamping."""
+
 def raw_xy_to_bed_xy(raw_xy: dict | None) -> dict | None:
     if raw_xy is None:
         return None
