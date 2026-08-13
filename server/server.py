@@ -51,6 +51,7 @@ try:
         estimate_checkpoint_schedule,
         find_keepout_collision,
         parse_plob_polylines,
+        segment_intersects_keepout,
         write_checkpoint_digest,
     )
 except ModuleNotFoundError:
@@ -58,6 +59,7 @@ except ModuleNotFoundError:
         estimate_checkpoint_schedule,
         find_keepout_collision,
         parse_plob_polylines,
+        segment_intersects_keepout,
         write_checkpoint_digest,
     )
 
@@ -122,6 +124,10 @@ pen_settings = {
     "pen_pos_down": 35,
     "pause_clearance_pos": 100,
     "pen_profile_id": pen_profiles.STANDARD_PROFILE_ID,
+    "gradual_ramp_mm": 0.0,
+    "gradual_exit_ramp_mm": 0.0,
+    "gradual_tail_mm": 0.0,
+    "gradual_segment_mm": 0.5,
 }
 # Live absolute pen height on the 0–100 software map (for Shift+arrow Z jog).
 # None until first pen command / jog; then tracked in process memory only.
@@ -139,6 +145,7 @@ plot_settings = {
     "soft_out_mm": 0.0,
     "auto_dip_enabled": False,
     "dip_interval_s": 60.0,
+    "break_long_strokes": False,
 }
 ink_well_settings_lock = threading.RLock()
 ink_well_settings = {
@@ -181,7 +188,14 @@ ACTIVE_CANCELLABLE_STATUSES = {
     "queued",
     "queued_for_operator",
     "waiting_for_operator",
+    "paused",
     "dip_failed",
+}
+
+# Statuses that leave the carriage mid-plot when abandoned; cancel/delete/clear
+# of these jobs best-effort returns Home so the head is not stranded.
+ABANDONED_PLOT_HOME_STATUSES = {
+    "paused",
 }
 
 RUNNING_STATUSES = {
@@ -278,6 +292,10 @@ DEFAULT_SOFT_OUT_MM = float(os.environ.get("PLOTTER_SOFT_OUT_MM", "0"))
 DEFAULT_PEN_RATE_LOWER = int(os.environ.get("PLOTTER_PEN_RATE_LOWER", "50"))
 THEORETICAL_MAX_XY_SPEED_MM_S = float(os.environ.get("PLOTTER_MAX_XY_SPEED_MM_S", "280"))
 SAFE_MANUAL_MAX_XY_SPEED_MM_S = float(os.environ.get("PLOTTER_SAFE_MANUAL_MAX_XY_SPEED_MM_S", "200"))
+# Tested-safe ceiling for freehand / blue-@ moves; above this is experimental.
+SAFE_MANUAL_RECOMMENDED_XY_SPEED_MM_S = float(
+    os.environ.get("PLOTTER_SAFE_MANUAL_RECOMMENDED_XY_SPEED_MM_S", "165")
+)
 DEFAULT_INK_WELL_TRAVEL_SPEED_MM_S = float(os.environ.get("PLOTTER_INK_WELL_TRAVEL_SPEED_MM_S", "120"))
 MOTOR_RESOLUTION_CACHE_TTL_S = float(os.environ.get("PLOTTER_MOTOR_RESOLUTION_CACHE_TTL_S", "10"))
 TELEMETRY_POLL_INTERVAL_S = float(os.environ.get("PLOTTER_TELEMETRY_POLL_INTERVAL_S", "0.5"))
@@ -302,6 +320,7 @@ def motion_spec() -> dict:
     return {
         "max_xy_speed_mm_s": THEORETICAL_MAX_XY_SPEED_MM_S,
         "safe_manual_max_xy_speed_mm_s": SAFE_MANUAL_MAX_XY_SPEED_MM_S,
+        "safe_manual_recommended_xy_speed_mm_s": SAFE_MANUAL_RECOMMENDED_XY_SPEED_MM_S,
         "native_xy_resolution_steps_per_inch": NATIVE_XY_RESOLUTION_STEPS_PER_INCH,
         "native_xy_resolution_steps_per_mm": NATIVE_XY_RESOLUTION_STEPS_PER_MM,
         "min_motion_resolution_mm": MIN_MOTION_RESOLUTION_MM,
@@ -400,6 +419,14 @@ def load_pen_settings() -> None:
             )["id"]
         except ValueError:
             profile_id = defaults["pen_profile_id"]
+        profile = pen_profiles.resolve_profile(profile_id)
+        # Older settings only stored profile id; seed ramps from the catalog.
+        seeded = pen_profiles.seed_gradual_from_profile(
+            {
+                **data,
+                "pen_profile_id": profile_id,
+            }
+        )
         return {
             "pen_pos_up": int(data.get("pen_pos_up", defaults["pen_pos_up"])),
             "pen_pos_down": int(data.get("pen_pos_down", defaults["pen_pos_down"])),
@@ -407,6 +434,22 @@ def load_pen_settings() -> None:
                 data.get("pause_clearance_pos", defaults["pause_clearance_pos"])
             ),
             "pen_profile_id": profile_id,
+            "gradual_ramp_mm": settings_utils.validate_gradual_distance_mm(
+                seeded.get("gradual_ramp_mm", profile["gradual_ramp_mm"]),
+                "gradual_ramp_mm",
+            ),
+            "gradual_exit_ramp_mm": settings_utils.validate_gradual_distance_mm(
+                seeded.get("gradual_exit_ramp_mm", profile["gradual_exit_ramp_mm"]),
+                "gradual_exit_ramp_mm",
+            ),
+            "gradual_tail_mm": settings_utils.validate_gradual_distance_mm(
+                seeded.get("gradual_tail_mm", profile["gradual_tail_mm"]),
+                "gradual_tail_mm",
+                max_mm=25.0,
+            ),
+            "gradual_segment_mm": settings_utils.validate_gradual_segment_mm(
+                seeded.get("gradual_segment_mm", profile["gradual_segment_mm"] or 0.5)
+            ),
         }
 
     settings_store.load_settings(
@@ -418,6 +461,10 @@ def load_pen_settings() -> None:
             "pen_pos_down": DEFAULT_PEN_POS_DOWN,
             "pause_clearance_pos": DEFAULT_PAUSE_CLEARANCE_POS,
             "pen_profile_id": pen_profiles.STANDARD_PROFILE_ID,
+            "gradual_ramp_mm": 0.0,
+            "gradual_exit_ramp_mm": 0.0,
+            "gradual_tail_mm": 0.0,
+            "gradual_segment_mm": 0.5,
         },
         normalize=normalize,
     )
@@ -436,7 +483,7 @@ def apply_pen_settings_to_job(job: dict, settings: dict) -> None:
     job["pen_pos_up"] = settings["pen_pos_up"]
     if "pause_clearance_pos" in settings:
         job["pause_clearance_pos"] = settings["pause_clearance_pos"]
-    job.update(pen_profiles.job_snapshot(settings.get("pen_profile_id")))
+    job.update(pen_profiles.job_fields_from_settings(settings))
 
 
 def load_plot_settings() -> None:
@@ -450,6 +497,7 @@ def load_plot_settings() -> None:
             "soft_out_mm": validate_soft_out_mm(data.get("soft_out_mm", defaults["soft_out_mm"])),
             "auto_dip_enabled": resolve_auto_dip_flag(data.get("auto_dip_enabled", defaults["auto_dip_enabled"])),
             "dip_interval_s": validate_dip_interval(data.get("dip_interval_s", defaults["dip_interval_s"])),
+            "break_long_strokes": bool(data.get("break_long_strokes", defaults["break_long_strokes"])),
         }
 
     settings_store.load_settings(
@@ -465,6 +513,7 @@ def load_plot_settings() -> None:
             "soft_out_mm": DEFAULT_SOFT_OUT_MM,
             "auto_dip_enabled": False,
             "dip_interval_s": 60.0,
+            "break_long_strokes": False,
         },
         normalize=normalize,
     )
@@ -561,7 +610,13 @@ def load_ink_well_settings() -> None:
             raise ValueError("unsupported state version")
         candidate = dict(defaults)
         candidate.update(data)
-        return validate_ink_well_settings(candidate, require_ready=bool(candidate.get("installed")))
+        # Allow reload of a centre that fails dip-circle edge clearance so the
+        # operator can fix it after recalibration without losing the saved setup.
+        return validate_ink_well_settings(
+            candidate,
+            require_ready=bool(candidate.get("installed")),
+            require_dip_circles_on_bed=False,
+        )
 
     settings_store.load_settings(
         path=INK_WELL_SETTINGS_PATH,
@@ -580,7 +635,12 @@ def current_ink_well_settings() -> dict:
     return settings_store.current_settings(ink_well_settings, ink_well_settings_lock, deep=True)
 
 
-def validate_ink_well_settings(settings: dict, *, require_ready: bool = False) -> dict:
+def validate_ink_well_settings(
+    settings: dict,
+    *,
+    require_ready: bool = False,
+    require_dip_circles_on_bed: bool = True,
+) -> dict:
     centre = settings.get("centre")
     if centre is not None:
         if not isinstance(centre, dict) or "x_mm" not in centre or "y_mm" not in centre:
@@ -628,6 +688,31 @@ def validate_ink_well_settings(settings: dict, *, require_ready: bool = False) -
     if settings.get("radius_mm") is not None and circle_diameter > float(settings["radius_mm"]) * 2:
         raise ValueError("dip_circle_diameter_mm must fit inside the ink well radius")
     settings["dip_circle_diameter_mm"] = circle_diameter
+
+    # Pickup circles move around the centre by diameter/2. That path must stay
+    # on the bed — a centre near the edge is valid on its own but the circles are not.
+    # Skip on disk load so a slightly out-of-bounds saved setup still reloads; enforce
+    # on save/test so the operator gets a clear fix message.
+    if (
+        require_dip_circles_on_bed
+        and settings.get("centre") is not None
+        and circle_count > 0
+        and circle_diameter > 0
+    ):
+        half = circle_diameter / 2.0
+        cx = float(settings["centre"]["x_mm"])
+        cy = float(settings["centre"]["y_mm"])
+        if not (
+            half <= cx <= BED_WIDTH_MM - half
+            and half <= cy <= BED_HEIGHT_MM - half
+        ):
+            raise ValueError(
+                f"Dip circles (diameter {circle_diameter:g} mm) need {half:g} mm clearance "
+                f"from every bed edge. Centre is ({cx:g}, {cy:g}); bed is "
+                f"0..{BED_WIDTH_MM:g} × 0..{BED_HEIGHT_MM:g} mm. "
+                "Move the head further onto the bed and press Set Centre Here, "
+                "or reduce Pickup circle diameter (set 0 to disable circles)."
+            )
 
     calibration_id = settings.get("calibration_id")
     if calibration_id is not None and not isinstance(calibration_id, str):
@@ -744,16 +829,43 @@ def current_position_estimate(raw_xy: dict | None) -> dict | None:
 
 
 def set_current_position_unlocked(x_mm: float, y_mm: float) -> None:
+    """Record the live head coordinate.
+
+    Do **not** clamp to the bed here. Clamping software XY while QS/offset stay
+    unclamped makes the blue @ disagree with the controller: a short drag "right"
+    still targets left of the true head and the motors grind against each other
+    or a hard stop. Bed limits are enforced on *targets* (validate_bed_target).
+    """
     global position_current
-    if position_calibration_enabled and position_bed_calibrated:
-        position_current = positioning.clamp_bed_position(
-            x_mm,
-            y_mm,
-            bed_width_mm=BED_WIDTH_MM,
-            bed_height_mm=BED_HEIGHT_MM,
-        )
-    else:
-        position_current = {"x_mm": float(x_mm), "y_mm": float(y_mm)}
+    position_current = {"x_mm": float(x_mm), "y_mm": float(y_mm)}
+
+
+def snap_position_estimate_into_bed_unlocked(raw_xy: dict | None) -> dict | None:
+    """If QS+offset is outside the bed, shift the offset so the live point maps inside.
+
+    Used after rail crashes / desync so absolute moves do not always aim left of a
+    phantom X past the right edge (or similar).
+    """
+    estimated = apply_position_offset(raw_xy)
+    if estimated is None:
+        return None
+    clamped = positioning.clamp_bed_position(
+        estimated["x_mm"],
+        estimated["y_mm"],
+        bed_width_mm=BED_WIDTH_MM,
+        bed_height_mm=BED_HEIGHT_MM,
+    )
+    dx = clamped["x_mm"] - estimated["x_mm"]
+    dy = clamped["y_mm"] - estimated["y_mm"]
+    if abs(dx) < 1e-9 and abs(dy) < 1e-9:
+        set_current_position_unlocked(estimated["x_mm"], estimated["y_mm"])
+        return estimated
+    position_offset["x_mm"] = float(position_offset["x_mm"]) + dx
+    position_offset["y_mm"] = float(position_offset["y_mm"]) + dy
+    set_current_position_unlocked(clamped["x_mm"], clamped["y_mm"])
+    mark_position_reference_unlocked("bed_frame_snapped")
+    save_position_offset_unlocked()
+    return dict(clamped)
 
 
 def set_home_position_unlocked(x_mm: float, y_mm: float) -> None:
@@ -804,7 +916,8 @@ def require_position_calibration_enabled(action: str) -> None:
             status_code=409,
             detail=(
                 f"{action} requires a completed Plot Bed Calibration. "
-                "Use the arrow controls for relative movement until calibration is complete."
+                "Use Calibrate bed… (free-move to top-left, then confirm), "
+                "or arrow controls for relative movement until then."
             ),
         )
 
@@ -820,6 +933,42 @@ def validate_bed_target(x_mm: float, y_mm: float) -> tuple[float, float]:
             detail=f"Target must be within 0..{BED_WIDTH_MM:g}mm X and 0..{BED_HEIGHT_MM:g}mm Y",
         )
     return x_mm, y_mm
+
+
+def check_motion_keepout(current: dict, target_x: float, target_y: float) -> None:
+    """Block manual motion that crosses an installed ink well keep-out zone.
+
+    Only checks when bed calibration is active and the ink well is marked
+    installed. Raises HTTPException(400) on collision.
+    """
+    with position_lock:
+        calibration_enabled = position_calibration_enabled
+        bed_calibrated = position_bed_calibrated
+    if not calibration_enabled or not bed_calibrated:
+        return
+    well = current_ink_well_settings()
+    if not well.get("installed"):
+        return
+    centre = well.get("centre")
+    radius = well.get("radius_mm")
+    if centre is None or radius is None:
+        return
+    collision = segment_intersects_keepout(
+        (current["x_mm"], current["y_mm"]),
+        (target_x, target_y),
+        centre_mm=(centre["x_mm"], centre["y_mm"]),
+        radius_mm=radius,
+    )
+    if collision is not None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Movement blocked: path crosses the installed ink well keep-out zone "
+                f"(centre {centre['x_mm']:.1f}, {centre['y_mm']:.1f} mm, "
+                f"radius {radius:.1f} mm). "
+                f"Disable the ink well check or move around it."
+            ),
+        )
 
 
 def current_software_position() -> dict:
@@ -1028,6 +1177,11 @@ def job_auto_dip_schedule_summary(job: dict) -> dict | None:
         "nominal_speed_mm_s": schedule.get("nominal_speed_mm_s"),
         "max_effective_speed_mm_s": schedule.get("max_effective_speed_mm_s"),
         "stroke_overhead_s": schedule.get("stroke_overhead_s"),
+        "break_long_strokes": bool(schedule.get("break_long_strokes", job.get("break_long_strokes", False))),
+        "split_stroke_count": schedule.get("split_stroke_count"),
+        "longest_stroke_time_s": schedule.get("longest_stroke_time_s"),
+        "original_stroke_count": schedule.get("original_stroke_count"),
+        "stroke_count": schedule.get("stroke_count"),
     }
 
 
@@ -1229,10 +1383,34 @@ def prepare_auto_dip_layer(layer: dict, analysis: dict) -> None:
     plot_execution.prepare_auto_dip_layer(layer, analysis, write_checkpoint_digest_fn=write_checkpoint_digest)
 
 
+def reprepare_auto_dip_layer_schedule(
+    layer: dict,
+    *,
+    speed_pendown: int,
+    interval_s: float,
+    break_long_strokes: bool = False,
+    preserve_progress: bool = False,
+) -> dict:
+    return plot_execution.reprepare_auto_dip_layer_schedule(
+        layer,
+        speed_pendown=speed_pendown,
+        interval_s=interval_s,
+        break_long_strokes=break_long_strokes,
+        preserve_progress=preserve_progress,
+    )
+
+
 PRE_START_JOB_STATUSES = {"queued", "queued_for_operator", "waiting_for_operator"}
+DIP_INTERVAL_EDITABLE_STATUSES = PRE_START_JOB_STATUSES | {"paused", "dip_failed"}
 
 
-def configure_job_auto_dip(job: dict, *, enabled: bool, dip_interval_s: float | None) -> None:
+def configure_job_auto_dip(
+    job: dict,
+    *,
+    enabled: bool,
+    dip_interval_s: float | None,
+    break_long_strokes: bool | None = None,
+) -> None:
     if job.get("status") not in PRE_START_JOB_STATUSES:
         raise HTTPException(status_code=400, detail=f"Job auto-dip can only be changed before plotting starts; status is {job.get('status')!r}")
 
@@ -1240,13 +1418,20 @@ def configure_job_auto_dip(job: dict, *, enabled: bool, dip_interval_s: float | 
         for layer in job.get("layers") or []:
             layer["plot_svg"] = None
             layer["auto_dip_checkpoint_count"] = 0
+            layer["break_long_strokes"] = False
         job["auto_dip_enabled"] = False
         job["dip_interval_s"] = None
+        job["break_long_strokes"] = False
         job["dip_failure"] = None
         job["operator_message"] = "Automatic ink dipping disabled before plot start."
         return
 
     interval_s = validate_dip_interval(dip_interval_s)
+    plot_defaults = current_plot_settings()
+    if break_long_strokes is None:
+        break_long_strokes = bool(job.get("break_long_strokes", plot_defaults.get("break_long_strokes", False)))
+    else:
+        break_long_strokes = bool(break_long_strokes)
     well_settings = current_ink_well_settings()
     if not well_settings.get("installed"):
         raise HTTPException(
@@ -1261,10 +1446,11 @@ def configure_job_auto_dip(job: dict, *, enabled: bool, dip_interval_s: float | 
         raise HTTPException(status_code=409, detail=detail) from exc
 
     job_settings = {
-        "speed_pendown": job.get("speed_pendown", current_plot_settings()["speed_pendown"]),
-        "speed_penup": job.get("speed_penup", current_plot_settings()["speed_penup"]),
+        "speed_pendown": job.get("speed_pendown", plot_defaults["speed_pendown"]),
+        "speed_penup": job.get("speed_penup", plot_defaults["speed_penup"]),
         "pen_pos_down": job.get("pen_pos_down", current_pen_settings()["pen_pos_down"]),
         "pen_pos_up": job.get("pen_pos_up", current_pen_settings()["pen_pos_up"]),
+        "break_long_strokes": break_long_strokes,
     }
 
     for layer in job.get("layers") or []:
@@ -1292,11 +1478,13 @@ def configure_job_auto_dip(job: dict, *, enabled: bool, dip_interval_s: float | 
     job["plot_start_position"] = start_home
     job["auto_dip_enabled"] = True
     job["dip_interval_s"] = interval_s
+    job["break_long_strokes"] = break_long_strokes
     job["dip_count"] = 0
     job["dip_failure"] = None
+    break_note = " long strokes may be cut so dips can hit the interval." if break_long_strokes else ""
     job["operator_message"] = (
         "Automatic ink dipping enabled before plot start; "
-        f"dip after about {interval_s:g}s of pen-down XY travel."
+        f"dip after about {interval_s:g}s of pen-down XY travel.{break_note}"
     )
 
 
@@ -1339,6 +1527,43 @@ def manual_command_cmd(manual_cmd: str, extra: list[str] | None = None) -> list[
     return cmd
 
 
+def try_return_home_after_abandoned_plot(*, reason: str, prior_status: str | None) -> dict | None:
+    """Best-effort Home after cancelling/deleting a mid-plot job.
+
+    Returns ``None`` when the prior status does not need a home move.
+    Never raises: cancel/delete already committed; the operator still gets a
+    structured home result (ok or error) so the UI can report a failed walk.
+    """
+    if prior_status not in ABANDONED_PLOT_HOME_STATUSES:
+        return None
+    try:
+        result = checked_return_home()
+        return {
+            "attempted": True,
+            "ok": True,
+            "reason": reason,
+            "prior_status": prior_status,
+            **result,
+        }
+    except HTTPException as exc:
+        return {
+            "attempted": True,
+            "ok": False,
+            "reason": reason,
+            "prior_status": prior_status,
+            "status_code": exc.status_code,
+            "error": exc.detail,
+        }
+    except Exception as exc:  # pragma: no cover - defensive
+        return {
+            "attempted": True,
+            "ok": False,
+            "reason": reason,
+            "prior_status": prior_status,
+            "error": repr(exc),
+        }
+
+
 def checked_return_home() -> dict:
     require_hardware_idle()
     home = current_home_position()
@@ -1346,6 +1571,10 @@ def checked_return_home() -> dict:
     actions = []
     pen_defaults = current_pen_settings()
     plot_defaults = current_plot_settings()
+    # Keep the telemetry poller off the port for the whole home move so it
+    # cannot clobber a mid-move QS read, and so the post-move cache publish
+    # remains authoritative until the grace window ends.
+    mark_manual_hardware_priority(8.0 + MANUAL_HARDWARE_PRIORITY_GRACE_S)
 
     with hardware_lock:
         try:
@@ -1400,11 +1629,13 @@ def checked_return_home() -> dict:
             },
         )
 
+    mark_manual_hardware_priority(MANUAL_HARDWARE_PRIORITY_GRACE_S)
     return {
         "ok": True,
         "pen_was_up": actions[0]["pen_up"],
         "raised_pen": any(action["action"] == "raise_pen" for action in actions),
         "position_estimate": actual,
+        "home_position": home,
         "home_error_mm": round(home_error_mm, 4),
         "actions": actions,
     }
@@ -1445,6 +1676,52 @@ def require_enabled_high_resolution_motors(port: serial.Serial) -> None:
         )
 
 
+def enable_high_res_motors_preserving_bed_position(port: serial.Serial, *, log=None) -> dict:
+    """Issue EM,1,1 without destroying calibrated bed coordinates.
+
+    EBB ``EM,1,1`` always clears global step counters to 0 while the carriage
+    stays put. If we leave ``position_offset`` unchanged, software immediately
+    believes the head is at the calibration origin and absolute moves (especially
+    blue-marker diagonals) drive toward the wrong place and grind.
+    """
+    _a1, _a2, raw_before = read_step_position(port)
+    bed_before = current_position_estimate(raw_before)
+
+    response = raw_command(port, "EM,1,1\r")
+    if not response.startswith("OK"):
+        raise RuntimeError(f"Could not enable motors: {response!r}")
+
+    # Counters are now zero at the same physical location.
+    with position_lock:
+        if bed_before is not None and position_bed_calibrated:
+            position_offset["x_mm"] = float(bed_before["x_mm"])
+            position_offset["y_mm"] = float(bed_before["y_mm"])
+            set_current_position_unlocked(bed_before["x_mm"], bed_before["y_mm"])
+            save_position_offset_unlocked()
+            preserved = dict(bed_before)
+        else:
+            preserved = None
+
+    invalidate_motor_resolution_cache()
+    resolution = read_motor_resolution(port)
+    with motor_resolution_cache_lock:
+        motor_resolution_cache["value"] = resolution
+        motor_resolution_cache["checked_at"] = time.monotonic()
+
+    if log is not None and preserved is not None:
+        log.write(
+            f"Motors re-enabled (EM); step counters cleared. "
+            f"Preserved bed position at ({preserved['x_mm']:.3f}, {preserved['y_mm']:.3f}) mm.\n"
+        )
+        log.flush()
+
+    return {
+        "response": response,
+        "resolution": resolution,
+        "preserved_bed_position": preserved,
+    }
+
+
 def ensure_enabled_high_resolution_motors_for_job(port: serial.Serial, log=None) -> None:
     resolution = read_motor_resolution(port)
     with motor_resolution_cache_lock:
@@ -1456,16 +1733,9 @@ def ensure_enabled_high_resolution_motors_for_job(port: serial.Serial, log=None)
     if log:
         log.write(f"Motors were not enabled in high-resolution mode ({resolution}); enabling for job recovery.\n")
         log.flush()
-    response = raw_command(port, "EM,1,1\r")
-    if not response.startswith("OK"):
-        raise RuntimeError(f"Could not enable motors for job recovery: {response!r}")
-
-    resolution = read_motor_resolution(port)
-    with motor_resolution_cache_lock:
-        motor_resolution_cache["value"] = resolution
-        motor_resolution_cache["checked_at"] = time.monotonic()
-    if resolution != (1, 1):
-        raise RuntimeError(f"Motors did not enter high-resolution mode: {resolution}")
+    result = enable_high_res_motors_preserving_bed_position(port, log=log)
+    if result["resolution"] != (1, 1):
+        raise RuntimeError(f"Motors did not enter high-resolution mode: {result['resolution']}")
 
 
 def require_cached_high_resolution_motors(port: serial.Serial) -> None:
@@ -1586,13 +1856,17 @@ def _move_to_bed_target_on_port_locked(
     if current is None:
         raise RuntimeError("Could not calculate current position")
 
-    def update_position(raw_after: dict) -> dict:
+    def update_position(axis_1: int, axis_2: int, raw_after: dict) -> dict:
         actual = current_position_estimate(raw_after)
         if actual is None:
             raise RuntimeError("Could not calculate position after movement")
         with position_lock:
             set_current_position_unlocked(actual["x_mm"], actual["y_mm"])
             save_position_offset_unlocked()
+        # Push QS into the telemetry cache immediately. Home / paper-align /
+        # ink-well paths hold the serial port, so the poller would otherwise
+        # keep serving pre-move step counters and the blue @ would freeze.
+        publish_step_position_to_cache(axis_1, axis_2, raw_after)
         return actual
 
     return hardware.move_to_bed_target_on_port(
@@ -1683,6 +1957,57 @@ def align_job_to_plot_origin(job: dict, log) -> dict | None:
     return result
 
 
+def _sm_bed_delta_on_port(
+    port: serial.Serial,
+    delta_x: float,
+    delta_y: float,
+    *,
+    speed_mm_s: float,
+) -> dict:
+    """Drive a bed-frame delta with one smooth SM (true diagonal when both axes move).
+
+    Duration is planned with the EBB step-rate cap so high manual speeds do not
+    send over-rate commands (which get ignored or grind).
+    """
+    distance = math.hypot(delta_x, delta_y)
+    _a1_before, _a2_before, raw_before = read_step_position(port)
+    if distance < 0.001:
+        return raw_before
+
+    raw_delta = bed_delta_to_raw_delta(delta_x, delta_y)
+    axis_1_delta, axis_2_delta = xy_mm_to_steps(raw_delta["x_mm"], raw_delta["y_mm"])
+    duration_ms = hardware.plan_sm_duration_ms(
+        axis_1_delta,
+        axis_2_delta,
+        distance_mm=distance,
+        speed_mm_s=speed_mm_s,
+    )
+    response = raw_command(port, f"SM,{duration_ms},{axis_1_delta},{axis_2_delta}\r")
+    if not response.startswith("OK"):
+        raise RuntimeError(f"EBB move failed: {response!r}")
+    wait_for_motion_idle(port, max(2.0, duration_ms / 1000.0 + 1.0))
+    axis_1_after, axis_2_after, raw_after = read_step_position(port)
+
+    if max(abs(axis_1_delta), abs(axis_2_delta)) >= 80:
+        d1 = axis_1_after - _a1_before
+        d2 = axis_2_after - _a2_before
+        if d1 == 0 and d2 == 0:
+            raise RuntimeError(
+                "EBB accepted SM but step counters did not change "
+                f"(commanded steps {axis_1_delta},{axis_2_delta} over {duration_ms} ms). "
+                "Motors may be disabled, stalled, or the move was ignored as over-rate."
+            )
+        tol = max(40, int(0.05 * max(abs(axis_1_delta), abs(axis_2_delta))))
+        if abs(d1 - axis_1_delta) > tol or abs(d2 - axis_2_delta) > tol:
+            raise RuntimeError(
+                "EBB move step mismatch: "
+                f"commanded ({axis_1_delta}, {axis_2_delta}), "
+                f"observed ({d1}, {d2}), tol={tol}. "
+                "Position tracking would drift; recalibrate if this persists."
+            )
+    return raw_after
+
+
 def _run_bed_delta_locked(
     port: serial.Serial,
     delta_x: float,
@@ -1690,16 +2015,11 @@ def _run_bed_delta_locked(
     *,
     speed_mm_s: float,
 ) -> None:
+    """Move by a bed delta in one smooth SM (true diagonal when both axes move)."""
     distance = math.hypot(delta_x, delta_y)
     if distance < 0.001:
         return
-    raw_delta = bed_delta_to_raw_delta(delta_x, delta_y)
-    axis_1_delta, axis_2_delta = xy_mm_to_steps(raw_delta["x_mm"], raw_delta["y_mm"])
-    duration_ms = max(40, int(round(distance / speed_mm_s * 1000)))
-    response = raw_command(port, f"SM,{duration_ms},{axis_1_delta},{axis_2_delta}\r")
-    if not response.startswith("OK"):
-        raise RuntimeError(f"EBB dip-circle move failed: {response!r}")
-    wait_for_motion_idle(port, max(2.0, duration_ms / 1000.0 + 1.0))
+    _sm_bed_delta_on_port(port, delta_x, delta_y, speed_mm_s=speed_mm_s)
 
 
 def _run_dip_circles_on_port_locked(port: serial.Serial, job: dict, log) -> dict:
@@ -1734,16 +2054,19 @@ def _run_dip_circles_on_port_locked(port: serial.Serial, job: dict, log) -> dict
     )
     log.flush()
 
-    current_x, current_y = centre_x, centre_y
     for target_x, target_y in targets:
+        # Re-read QS each leg so any shortfall cannot compound across the circle.
+        _a1, _a2, raw_now = read_step_position(port)
+        here = current_position_estimate(raw_now)
+        if here is None:
+            raise RuntimeError("Could not read position during dip circles")
         _run_bed_delta_locked(
             port,
-            target_x - current_x,
-            target_y - current_y,
+            target_x - here["x_mm"],
+            target_y - here["y_mm"],
             speed_mm_s=speed_mm_s,
         )
-        current_x, current_y = target_x, target_y
-    _axis_1_after, _axis_2_after, raw_after = read_step_position(port)
+    axis_1_after, axis_2_after, raw_after = read_step_position(port)
 
     actual = current_position_estimate(raw_after)
     if actual is None:
@@ -1751,6 +2074,7 @@ def _run_dip_circles_on_port_locked(port: serial.Serial, job: dict, log) -> dict
     with position_lock:
         set_current_position_unlocked(actual["x_mm"], actual["y_mm"])
         save_position_offset_unlocked()
+    publish_step_position_to_cache(axis_1_after, axis_2_after, raw_after)
     return {
         "count": count,
         "diameter_mm": diameter_mm,
@@ -1813,6 +2137,13 @@ def execute_dip_cycle(job: dict, log, *, return_position: dict | None = None) ->
             phase_start = timing_log.monotonic()
             actual = _move_to_bed_target_on_port_locked(port, return_position, speed_mm_s=speed_mm_s, log=log)
             timing_log.write_timing(log, "dip_return_to_plot", phase_start, job_id=job.get("id"))
+            # Final QS snapshot so the blue @ matches the metal after the cycle.
+            axis_1_end, axis_2_end, raw_end = read_step_position(port)
+            actual = current_position_estimate(raw_end) or actual
+            with position_lock:
+                set_current_position_unlocked(actual["x_mm"], actual["y_mm"])
+                save_position_offset_unlocked()
+            publish_step_position_to_cache(axis_1_end, axis_2_end, raw_end)
 
     error_mm = math.hypot(
         actual["x_mm"] - return_position["x_mm"],
@@ -1926,6 +2257,26 @@ def current_pen_live_height() -> float | None:
         return pen_live_height
 
 
+def reconcile_software_position_from_raw(raw_xy_mm: dict | None) -> dict | None:
+    """Pull the software cursor onto the live step-counter bed estimate.
+
+    Absolute UI moves (blue head marker) target bed coordinates. If the on-screen
+    cursor is dead-reckoned and drifts from QS, the user draws a short diagonal
+    from the wrong start and the machine makes a long absolute move instead —
+    often into a hard stop (grinding). Prefer the controller whenever we have QS.
+    """
+    if raw_xy_mm is None:
+        return None
+    estimated = apply_position_offset(raw_xy_mm)
+    if estimated is None:
+        return None
+    with position_lock:
+        if not position_bed_calibrated:
+            return estimated
+        set_current_position_unlocked(estimated["x_mm"], estimated["y_mm"])
+        return dict(position_current) if position_current is not None else estimated
+
+
 def overlay_live_hardware_fields(state: dict) -> dict:
     result = dict(state)
     with active_process_lock:
@@ -1940,11 +2291,20 @@ def overlay_live_hardware_fields(state: dict) -> dict:
         result["position_reference_reason"] = position_reference_reason
         result["position_reference_updated_at"] = position_reference_updated_at
         result["home_position"] = dict(home_position) if home_position is not None else None
-        result["position_source"] = "software" if position_current is not None else "step_counter"
-        if position_current is not None:
+        # Prefer live step counters over dead-reckoned software whenever QS is present.
+        step_estimate = apply_position_offset(raw_xy_mm) if raw_xy_mm is not None else None
+        if step_estimate is not None:
+            result["position_estimate"] = step_estimate
+            result["position_source"] = "step_counter"
+            result["software_position_estimate"] = (
+                dict(position_current) if position_current is not None else None
+            )
+        elif position_current is not None:
             result["position_estimate"] = dict(position_current)
+            result["position_source"] = "software"
         else:
-            result["position_estimate"] = current_position_estimate(raw_xy_mm)
+            result["position_estimate"] = None
+            result["position_source"] = "none"
     result["active_process"] = {"pid": active_pid, "job_id": active_job}
     result["paper"] = current_paper_settings()
     live = current_pen_live_height()
@@ -1968,6 +2328,31 @@ def update_cached_hardware_state(fields: dict) -> None:
     with hardware_state_lock:
         cached_hardware_state.clear()
         cached_hardware_state.update(fields)
+
+
+def publish_step_position_to_cache(
+    axis_1: int,
+    axis_2: int,
+    raw_xy_mm: dict,
+) -> None:
+    """Push post-move QS into the telemetry cache immediately.
+
+    Manual moves hold ``manual_hardware_priority`` so the telemetry worker skips
+    the port. Without this, ``/plotter/state`` keeps serving pre-move step
+    counters: the blue @ freezes while software advanced, and the next absolute
+    drag aims from a stale origin (diagonal grinds / no-ops).
+    """
+    with hardware_state_lock:
+        cached_hardware_state["steps"] = {
+            "axis_1": int(axis_1),
+            "axis_2": int(axis_2),
+            "raw": f"{int(axis_1)},{int(axis_2)}",
+        }
+        cached_hardware_state["raw_position_estimate"] = dict(raw_xy_mm)
+        cached_hardware_state["bed_position_unoffset"] = raw_xy_to_bed_xy(raw_xy_mm)
+        cached_hardware_state["telemetry_stale"] = False
+        cached_hardware_state["telemetry_updated_at"] = now()
+        cached_hardware_state["busy"] = False
 
 
 def motor_enabled_from_raw_pins(raw: dict | None) -> bool | None:
@@ -2038,6 +2423,10 @@ def read_hardware_state_from_device(previous: dict | None = None, *, full: bool 
         }
 
     invalidate_position_if_motors_disabled(motor_enable_raw)
+    # Keep dead-reckoned software cursor aligned with QS so absolute marker
+    # drags start from the real head location.
+    if motor_enabled_from_raw_pins(motor_enable_raw) is not False:
+        reconcile_software_position_from_raw(raw_xy_mm)
     return overlay_live_hardware_fields(
         {
             "busy": False,
@@ -2544,6 +2933,19 @@ def worker() -> None:
             if status == "cancelled":
                 job_queue.task_done()
                 continue
+            # If a job is currently paused, hold new jobs in queue until the
+            # paused job is resumed, completed, or cancelled.
+            if status != "queued_for_resume":
+                has_paused = any(
+                    j.get("status") in {"paused", "dip_failed"}
+                    for j_id, j in jobs.items()
+                    if j_id != job_id
+                )
+                if has_paused:
+                    job_queue.put(job_id)
+                    job_queue.task_done()
+                    time.sleep(0.5)
+                    continue
 
         # Resume and dip-recovery go through the same queue so the
         # single-worker invariant holds (no ad-hoc threads).
@@ -2591,6 +2993,10 @@ def worker() -> None:
                     current_layer_name=None,
                     last_completed_layer=None,
                 )
+
+                log.write("\nEnsuring carriage is at start/home before starting new job:\n")
+                log.flush()
+                return_home(log)
 
                 if job.get("plot_origin"):
                     origin = job["plot_origin"]
@@ -2763,6 +3169,10 @@ def control_config(request: Request):
         "pause_clearance_pos": pen_defaults["pause_clearance_pos"],
         "pen_profile_id": pen_defaults["pen_profile_id"],
         "pen_profiles": pen_profiles.profile_catalog(),
+        "gradual_ramp_mm": pen_defaults.get("gradual_ramp_mm", 0.0),
+        "gradual_exit_ramp_mm": pen_defaults.get("gradual_exit_ramp_mm", 0.0),
+        "gradual_tail_mm": pen_defaults.get("gradual_tail_mm", 0.0),
+        "gradual_segment_mm": pen_defaults.get("gradual_segment_mm", 0.5),
         "speed_pendown": plot_defaults["speed_pendown"],
         "speed_penup": plot_defaults["speed_penup"],
         "pen_delay_down": plot_defaults["pen_delay_down"],
@@ -2771,6 +3181,7 @@ def control_config(request: Request):
         "soft_out_mm": plot_defaults["soft_out_mm"],
         "auto_dip_enabled": plot_defaults["auto_dip_enabled"],
         "dip_interval_s": plot_defaults["dip_interval_s"],
+        "break_long_strokes": plot_defaults.get("break_long_strokes", False),
         "job_rotation_supported": True,
         "job_rerun_rotation_supported": True,
         "ink_well": well_defaults,
@@ -2866,10 +3277,11 @@ def _build_job_record(
         "soft_out_mm": settings.get("soft_out_mm", 0.0),
         "pen_pos_down": settings["pen_pos_down"],
         "pen_pos_up": settings["pen_pos_up"],
-        **pen_profiles.job_snapshot(settings.get("pen_profile_id")),
+        **pen_profiles.job_fields_from_settings(settings),
         "ink_well": well_snapshot,
         "auto_dip_enabled": auto_dip,
         "dip_interval_s": dip_interval_s if auto_dip else None,
+        "break_long_strokes": bool(settings.get("break_long_strokes", False)) if auto_dip else False,
         "dip_count": 0,
         "dip_failure": None,
         "current_layer": None,
@@ -2906,6 +3318,7 @@ async def plot_layers(
     automatic_ink_dipping: Optional[bool] = Form(None),
     autoDip: Optional[bool] = Form(None),
     dip_interval_s: Optional[float] = Form(None),
+    break_long_strokes: Optional[bool] = Form(None),
     rotation_degrees: int = Form(0),
     x_plotter_token: Optional[str] = Header(default=None),
 ):
@@ -2966,6 +3379,33 @@ async def plot_layers(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    if break_long_strokes is None:
+        break_long_strokes = bool(plot_defaults.get("break_long_strokes", False))
+    else:
+        # Form values may arrive as bool or truthy/falsey strings.
+        break_long_strokes = resolve_auto_dip_flag(break_long_strokes)
+    # Prefer saved (possibly custom-edited) gradual distances over catalog-only
+    # profile defaults so the Pen panel fields are what new jobs actually use.
+    pen_motion = pen_profiles.job_fields_from_settings(pen_defaults)
+    if pen_defaults.get("pen_profile_id") == pen_profile_id:
+        gradual_fields = {
+            "gradual_ramp_mm": pen_motion["gradual_ramp_mm"],
+            "gradual_exit_ramp_mm": pen_motion["gradual_exit_ramp_mm"],
+            "gradual_tail_mm": pen_motion["gradual_tail_mm"],
+            "gradual_segment_mm": pen_motion["gradual_segment_mm"],
+        }
+    else:
+        gradual_fields = {
+            key: pen_profiles.resolve_profile(pen_profile_id)[key]
+            for key in (
+                "gradual_ramp_mm",
+                "gradual_exit_ramp_mm",
+                "gradual_tail_mm",
+                "gradual_segment_mm",
+            )
+        }
+    if float(gradual_fields["gradual_ramp_mm"] or 0) > 0:
+        soft_out_mm = 0.0
     upload_settings = {
         "speed_pendown": speed_pendown,
         "speed_penup": speed_penup,
@@ -2976,6 +3416,8 @@ async def plot_layers(
         "pen_pos_down": pen_pos_down,
         "pen_pos_up": pen_pos_up,
         "pen_profile_id": pen_profile_id,
+        **gradual_fields,
+        "break_long_strokes": break_long_strokes if auto_dip else False,
     }
     well_snapshot = None
     upload_home = None
@@ -3139,6 +3581,7 @@ def list_jobs(
                     "auto_dip_enabled": job.get("auto_dip_enabled", False),
                     "auto_dip_schedule": job_auto_dip_schedule_summary(job),
                     "dip_interval_s": job.get("dip_interval_s"),
+                    "break_long_strokes": bool(job.get("break_long_strokes", False)),
                     "dip_count": job.get("dip_count", 0),
                     "dip_failure": job.get("dip_failure"),
                     "plot_footprint": job_plot_footprint(job),
@@ -3204,10 +3647,12 @@ def cancel_job(
 ):
     check_token(x_plotter_token)
 
+    prior_status = None
     with jobs_lock:
         job = jobs.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="Job not found")
+        prior_status = job.get("status")
         cancelled = cancel_job_record(job, reason="Cancelled by operator request.")
         if cancelled:
             save_job_unlocked(job_id)
@@ -3218,7 +3663,15 @@ def cancel_job(
     with operator_lock:
         if operator_prompt.get("active") and operator_prompt.get("job_id") == job_id:
             operator_event.set()
-    return {"job_id": job_id, "status": "cancelled"}
+
+    home = try_return_home_after_abandoned_plot(
+        reason="cancel_paused_job",
+        prior_status=prior_status,
+    )
+    result = {"job_id": job_id, "status": "cancelled"}
+    if home is not None:
+        result["home"] = home
+    return result
 
 
 def get_job_log(
@@ -3416,6 +3869,7 @@ def update_job_dip_interval(
 ):
     check_token(x_plotter_token)
     interval_s = validate_dip_interval(payload.get("dip_interval_s"))
+    break_long_strokes_payload = payload.get("break_long_strokes")
 
     with jobs_lock:
         job = jobs.get(job_id)
@@ -3423,23 +3877,87 @@ def update_job_dip_interval(
             raise HTTPException(status_code=404, detail="Job not found")
         if not job.get("auto_dip_enabled"):
             raise HTTPException(status_code=400, detail="Job does not have automatic dipping configured")
-        if job.get("status") not in {"paused", "queued", "queued_for_operator", "waiting_for_operator"}:
+        if job.get("status") not in DIP_INTERVAL_EDITABLE_STATUSES:
             raise HTTPException(
                 status_code=400,
                 detail=f"Pen-down travel before dip cannot be changed while status is {job.get('status')!r}",
             )
+
+        if break_long_strokes_payload is None:
+            break_long_strokes = bool(job.get("break_long_strokes", False))
+        else:
+            break_long_strokes = resolve_auto_dip_flag(break_long_strokes_payload)
+
+        speed_pendown = int(job.get("speed_pendown", current_plot_settings()["speed_pendown"]))
+        status = job.get("status")
+        in_progress = status in {"paused", "dip_failed"}
+        paused_layer_number = None
+        if in_progress:
+            paused_layer_number = int(job.get("paused_layer") or job.get("current_layer") or 1)
+
+        rebuilt_layers: list[int] = []
+        preserved_progress = False
+        try:
+            try:
+                from ink_dip import read_plotdata as read_resume_plotdata
+            except ImportError:
+                from server.ink_dip import read_plotdata as read_resume_plotdata
+
+            for layer in job.get("layers") or []:
+                layer_index = int(layer.get("index") or 0)
+                if in_progress and paused_layer_number is not None and layer_index < paused_layer_number:
+                    # Already finished layers keep their prepared files.
+                    continue
+                preserve = bool(
+                    in_progress
+                    and paused_layer_number is not None
+                    and layer_index == paused_layer_number
+                )
+                reprepare_auto_dip_layer_schedule(
+                    layer,
+                    speed_pendown=speed_pendown,
+                    interval_s=interval_s,
+                    break_long_strokes=break_long_strokes,
+                    preserve_progress=preserve,
+                )
+                rebuilt_layers.append(layer_index)
+                if preserve:
+                    progress_path = Path(layer.get("progress_svg") or "")
+                    if progress_path.is_file() and read_resume_plotdata(progress_path) is not None:
+                        preserved_progress = True
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
         job["dip_interval_s"] = interval_s
-        job["operator_message"] = (
-            f"Pen-down travel before dip set to {interval_s:g}s. Existing prepared checkpoints are unchanged; "
-            "use Dip Now for this paused plot or rerun for a regenerated schedule."
-        )
+        job["break_long_strokes"] = break_long_strokes
+        if preserved_progress:
+            job["operator_message"] = (
+                f"Pen-down travel before dip set to {interval_s:g}s. "
+                "Auto-dip checkpoints for the remaining plot were rebuilt; "
+                "resume continues from the current position."
+            )
+        elif in_progress:
+            job["operator_message"] = (
+                f"Pen-down travel before dip set to {interval_s:g}s. "
+                "Auto-dip checkpoints were rebuilt for the current layer."
+            )
+        else:
+            job["operator_message"] = (
+                f"Pen-down travel before dip set to {interval_s:g}s. "
+                "Auto-dip checkpoints were rebuilt before plot start."
+            )
         save_job_unlocked(job_id)
 
     return {
         "ok": True,
         "job_id": job_id,
         "dip_interval_s": interval_s,
+        "break_long_strokes": bool(jobs[job_id].get("break_long_strokes", False)),
+        "rebuilt_layers": rebuilt_layers,
+        "preserved_progress": preserved_progress,
         "message": jobs[job_id]["operator_message"],
+        "dip_estimates": layer_dip_estimates(jobs[job_id].get("layers") or []),
+        "auto_dip_schedule": job_auto_dip_schedule_summary(jobs[job_id]),
     }
 
 
@@ -3451,14 +3969,25 @@ def update_job_auto_dip(
     check_token(x_plotter_token)
     enabled = resolve_auto_dip_flag(payload.get("auto_dip_enabled", payload.get("enabled", False)))
     interval_s = payload.get("dip_interval_s")
+    plot_defaults = current_plot_settings()
     if enabled and interval_s is None:
-        interval_s = current_plot_settings().get("dip_interval_s")
+        interval_s = plot_defaults.get("dip_interval_s")
+    break_long_strokes = payload.get("break_long_strokes")
+    if break_long_strokes is None:
+        break_long_strokes = plot_defaults.get("break_long_strokes", False)
+    else:
+        break_long_strokes = resolve_auto_dip_flag(break_long_strokes)
 
     with jobs_lock:
         job = jobs.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="Job not found")
-        configure_job_auto_dip(job, enabled=enabled, dip_interval_s=interval_s)
+        configure_job_auto_dip(
+            job,
+            enabled=enabled,
+            dip_interval_s=interval_s,
+            break_long_strokes=bool(break_long_strokes) if enabled else False,
+        )
         save_job_unlocked(job_id)
         return {
             "ok": True,
@@ -3466,6 +3995,7 @@ def update_job_auto_dip(
             "status": job.get("status"),
             "auto_dip_enabled": job.get("auto_dip_enabled", False),
             "dip_interval_s": job.get("dip_interval_s"),
+            "break_long_strokes": job.get("break_long_strokes", False),
             "dip_estimates": layer_dip_estimates(job.get("layers") or []),
             "message": job.get("operator_message"),
         }
@@ -3487,6 +4017,7 @@ def clear_jobs(
 
     removed = []
     skipped = []
+    needs_home = False
 
     with jobs_lock:
         for job_id, job in list(jobs.items()):
@@ -3499,11 +4030,21 @@ def clear_jobs(
                 continue
 
             try:
+                if status in ABANDONED_PLOT_HOME_STATUSES:
+                    needs_home = True
                 removed.append(delete_job_record_unlocked(job_id, keep_files=keep_files))
             except Exception as exc:
                 skipped.append({"id": job_id, "status": status, "error": repr(exc)})
 
-    return {"removed": removed, "skipped": skipped, "keep_files": keep_files}
+    result = {"removed": removed, "skipped": skipped, "keep_files": keep_files}
+    if needs_home:
+        home = try_return_home_after_abandoned_plot(
+            reason="clear_paused_jobs",
+            prior_status="paused",
+        )
+        if home is not None:
+            result["home"] = home
+    return result
 
 
 def delete_job(
@@ -3515,9 +4056,18 @@ def delete_job(
     keep_files = bool(payload.get("keep_files", True))
 
     with jobs_lock:
+        job = jobs.get(job_id)
+        prior_status = job.get("status") if job else None
         removed = delete_job_record_unlocked(job_id, keep_files=keep_files)
 
-    return {"removed": removed, "keep_files": keep_files}
+    result = {"removed": removed, "keep_files": keep_files}
+    home = try_return_home_after_abandoned_plot(
+        reason="delete_paused_job",
+        prior_status=prior_status,
+    )
+    if home is not None:
+        result["home"] = home
+    return result
 
 
 def rerun_job(
@@ -3565,6 +4115,13 @@ def rerun_job(
     current_pen_defaults = current_pen_settings()
     auto_dip = bool(original.get("auto_dip_enabled"))
     dip_interval_s = original.get("dip_interval_s")
+    # Prefer the current auto-dip default so Save + Restart picks up break mode.
+    break_long_strokes = bool(
+        current_plot_defaults.get(
+            "break_long_strokes",
+            original.get("break_long_strokes", False),
+        )
+    ) if auto_dip else False
     try:
         original_rotation_degrees = svg_utils.validate_rotation_degrees(original.get("rotation_degrees", 0))
         rotation_degrees = svg_utils.validate_rotation_degrees(
@@ -3596,6 +4153,7 @@ def rerun_job(
         "pen_pos_down": original.get("pen_pos_down", 35),
         "pen_pos_up": original.get("pen_pos_up", 65),
         "pen_profile_id": current_pen_defaults["pen_profile_id"],
+        "break_long_strokes": break_long_strokes,
     }
 
     new_layers = []
@@ -3854,6 +4412,24 @@ def plotter_pen_settings(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    gradual_updates = {}
+    if "gradual_ramp_mm" in payload:
+        gradual_updates["gradual_ramp_mm"] = settings_utils.validate_gradual_distance_mm(
+            payload["gradual_ramp_mm"], "gradual_ramp_mm"
+        )
+    if "gradual_exit_ramp_mm" in payload:
+        gradual_updates["gradual_exit_ramp_mm"] = settings_utils.validate_gradual_distance_mm(
+            payload["gradual_exit_ramp_mm"], "gradual_exit_ramp_mm"
+        )
+    if "gradual_tail_mm" in payload:
+        gradual_updates["gradual_tail_mm"] = settings_utils.validate_gradual_distance_mm(
+            payload["gradual_tail_mm"], "gradual_tail_mm", max_mm=25.0
+        )
+    if "gradual_segment_mm" in payload:
+        gradual_updates["gradual_segment_mm"] = settings_utils.validate_gradual_segment_mm(
+            payload["gradual_segment_mm"]
+        )
+
     with pen_settings_lock:
         if "pen_pos_down" in payload:
             pen_settings["pen_pos_down"] = validate_pen_position(payload["pen_pos_down"], "pen_pos_down")
@@ -3866,73 +4442,35 @@ def plotter_pen_settings(
             )
         if resolved_profile_id is not None:
             pen_settings["pen_profile_id"] = resolved_profile_id
+        pen_settings.update(gradual_updates)
         save_pen_settings_unlocked()
         return {"ok": True, "pen_settings": dict(pen_settings)}
 
 
-# Map units above max-lower for pen mounting: leaves room to press deeper (to
-# max lower) and to lift (toward max lift) for Z modulation / soft entry.
-PEN_SEAT_OFFSET_ABOVE_LOWER = 5
-
-
-def plotter_pen_seat(
+def plotter_pen_go_height(
     request: Request,
     payload: dict = Body(default={}),
     x_plotter_token: Optional[str] = Header(default=None),
 ):
-    """Move Z to a mount height just above max lower for physical pen seating.
-
-    After max lift / max lower are set, this goes to (max lower + a few map
-    steps). The operator mounts the pen so the nib just marks the paper. That
-    reserves headroom *below* (firmer drawing at max lower) and *above* (clear
-    lift toward max lift) for later Z control.
-    """
+    """Drive Z to an absolute map height (used by the pen-setup wizard)."""
     require_localhost(request)
     check_token(x_plotter_token)
     require_hardware_idle()
 
     payload = payload or {}
-    pen_defaults = current_pen_settings()
     plot_defaults = current_plot_settings()
-
-    if "pen_pos_up" in payload:
-        up_pos = validate_pen_position(payload["pen_pos_up"], "pen_pos_up")
+    if "height" not in payload and payload.get("top"):
+        target = float(pen_calibration.SETUP_TOP_HEIGHT)
     else:
-        up_pos = int(pen_defaults["pen_pos_up"])
-    if "pen_pos_down" in payload:
-        down_pos = validate_pen_position(payload["pen_pos_down"], "pen_pos_down")
-    else:
-        down_pos = int(pen_defaults["pen_pos_down"])
-
-    if up_pos <= down_pos:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Set Max Lift and Set Max Lower first (pen up must be higher than pen down). "
-                f"Current pen up={up_pos}, pen down={down_pos}."
-            ),
-        )
-
-    try:
-        offset = int(payload.get("offset", PEN_SEAT_OFFSET_ABOVE_LOWER))
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail="offset must be an integer") from exc
-    if offset < 1 or offset > 20:
-        raise HTTPException(status_code=400, detail="offset must be between 1 and 20")
-
-    # Mount a few stops *above* max lower (higher number = more raised on the map).
-    seat_height = float(down_pos + offset)
-    if seat_height >= up_pos:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Not enough room between max lower ({down_pos}) and max lift ({up_pos}) "
-                f"for a +{offset} mount offset. Widen the lift/lower gap first."
-            ),
-        )
-
-    rate = int(plot_defaults.get("pen_rate_raise", DEFAULT_PEN_RATE_RAISE))
+        try:
+            target = float(payload.get("height", pen_calibration.SETUP_TOP_HEIGHT))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="height must be a number") from exc
+    if not math.isfinite(target):
+        raise HTTPException(status_code=400, detail="height must be finite")
+    target = max(0.0, min(100.0, target))
     from_height = current_pen_live_height()
+    rate = int(plot_defaults.get("pen_rate_raise", DEFAULT_PEN_RATE_RAISE))
 
     mark_manual_hardware_priority(15.0)
     try:
@@ -3941,10 +4479,10 @@ def plotter_pen_seat(
                 result = hardware.run_pen_to_height_on_port(
                     port,
                     axicli_config=AXICLI_CONFIG,
-                    height=seat_height,
+                    height=target,
                     from_height=from_height,
                     rate_percent=rate,
-                    label=f"Seat pen at max lower +{offset} ({seat_height:g})",
+                    label=f"Z setup go to {target:g}",
                 )
     except serial.SerialException as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -3956,31 +4494,127 @@ def plotter_pen_seat(
     if not result.get("ok"):
         raise HTTPException(status_code=500, detail=result)
 
-    set_pen_live_height(seat_height)
-    room_below = int(round(seat_height - down_pos))
-    room_above = int(round(up_pos - seat_height))
+    set_pen_live_height(target)
     return {
         "ok": True,
-        "position": "seat",
-        "seat_height": seat_height,
-        "offset_above_lower": offset,
-        "pen_pos_up": up_pos,
-        "pen_pos_down": down_pos,
         "pen_live_height": current_pen_live_height(),
-        "room_below": room_below,
-        "room_above": room_above,
-        "message": (
-            f"Z is at map height {seat_height:g} "
-            f"(max lower {down_pos} + {offset} stops). "
-            "Mount the pen so the nib just touches the paper and leaves a light mark, then tighten. "
-            f"You then have ~{room_below} map units of press available toward max lower "
-            f"and ~{room_above} toward max lift — headroom for Z control both ways. "
-            "Optional: Run Pen Test Strip to check contact and clearance."
-        ),
+        "height": target,
         "method": result.get("method"),
-        "delay_ms": result.get("delay_ms"),
         "pwm": result.get("pwm"),
+        "delay_ms": result.get("delay_ms"),
+        "message": (
+            f"Z is at map {target:g}/100 "
+            f"(0 = deepest, 100 = highest)."
+        ),
     }
+
+
+def plotter_pen_setup_commit(
+    request: Request,
+    payload: dict = Body(...),
+    x_plotter_token: Optional[str] = Header(default=None),
+):
+    """Save heights from the guided pen-setup wizard and return mount feedback."""
+    require_localhost(request)
+    check_token(x_plotter_token)
+
+    try:
+        pen_up = int(payload.get("pen_pos_up", pen_calibration.SETUP_TOP_HEIGHT))
+        contact = int(payload["contact"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide integer contact and optional pen_pos_up",
+        ) from exc
+
+    pen_down = payload.get("pen_pos_down")
+    if pen_down is not None:
+        try:
+            pen_down = int(pen_down)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="pen_pos_down must be an integer") from exc
+
+    press = payload.get("press_below_contact", pen_calibration.DEFAULT_PRESS_BELOW_CONTACT)
+    try:
+        press = int(press)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="press_below_contact must be an integer") from exc
+
+    try:
+        finalized = pen_calibration.finalize_pen_setup_heights(
+            pen_up=pen_up,
+            contact=contact,
+            pen_down=pen_down,
+            press_below_contact=press,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    evaluation = finalized["evaluation"]
+    with pen_settings_lock:
+        pen_settings["pen_pos_up"] = finalized["pen_pos_up"]
+        pen_settings["pen_pos_down"] = finalized["pen_pos_down"]
+        pen_settings["pause_clearance_pos"] = finalized["pause_clearance_pos"]
+        save_pen_settings_unlocked()
+        saved = dict(pen_settings)
+
+    grade = evaluation.get("grade")
+    message_parts = [
+        f"Pen setup saved: up {finalized['pen_pos_up']}, "
+        f"down {finalized['pen_pos_down']}, "
+        f"pause clearance {finalized['pause_clearance_pos']} "
+        f"(first contact {finalized['contact']}).",
+        evaluation.get("mount_hint") or "",
+        evaluation.get("gradual_hint") or "",
+    ]
+    if grade == "poor":
+        message_parts.append(
+            "Remount the pen using the guidance above, then run Calibrate pen again "
+            "before relying on gradual soft-in/out."
+        )
+    elif grade == "marginal":
+        message_parts.append(
+            "Setup is usable; remounting for a wider span will improve gradual ramps."
+        )
+    else:
+        message_parts.append("Optional: Run Pen Test Strip to verify contact and clearance.")
+
+    return {
+        "ok": evaluation.get("ok", False) or grade in {"good", "marginal"},
+        "pen_settings": saved,
+        "contact": finalized["contact"],
+        "evaluation": evaluation,
+        "message": " ".join(part for part in message_parts if part).strip(),
+    }
+
+
+def plotter_pen_setup_evaluate(
+    request: Request,
+    payload: dict = Body(default={}),
+    x_plotter_token: Optional[str] = Header(default=None),
+):
+    """Preview mount/gradual feedback without saving (live wizard coaching)."""
+    require_localhost(request)
+    check_token(x_plotter_token)
+    payload = payload or {}
+    pen_defaults = current_pen_settings()
+    try:
+        pen_up = int(payload.get("pen_pos_up", pen_defaults.get("pen_pos_up", 100)))
+        pen_down = int(payload.get("pen_pos_down", pen_defaults.get("pen_pos_down", 60)))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="pen heights must be integers") from exc
+    contact = payload.get("contact")
+    if contact is not None:
+        try:
+            contact = int(contact)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="contact must be an integer") from exc
+    evaluation = pen_calibration.evaluate_pen_z_setup(
+        pen_up=pen_up,
+        pen_down=pen_down,
+        contact=contact,
+    )
+    return {"ok": True, "evaluation": evaluation}
 
 
 def plotter_pen_calibrate(
@@ -4197,6 +4831,8 @@ def plotter_plot_settings(
             plot_settings["auto_dip_enabled"] = resolve_auto_dip_flag(payload["auto_dip_enabled"])
         if "dip_interval_s" in payload:
             plot_settings["dip_interval_s"] = validate_dip_interval(payload["dip_interval_s"])
+        if "break_long_strokes" in payload:
+            plot_settings["break_long_strokes"] = resolve_auto_dip_flag(payload["break_long_strokes"])
         save_plot_settings_unlocked()
         return {"ok": True, "plot_settings": dict(plot_settings)}
 
@@ -4363,12 +4999,17 @@ def plotter_ink_well_test(
         with test_log_path.open("a", encoding="utf-8", errors="replace") as log:
             log.write(f"\nInk well test at {now():.3f}\n")
             result = execute_dip_cycle(test_job, log)
+    except HTTPException:
+        with test_log_path.open("a", encoding="utf-8", errors="replace") as log:
+            attempt_dip_clearance_raise(test_job, log)
+        raise
     except Exception as exc:
         with test_log_path.open("a", encoding="utf-8", errors="replace") as log:
             attempt_dip_clearance_raise(test_job, log)
+        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
         raise HTTPException(
             status_code=500,
-            detail={"message": "Ink well test failed", "error": repr(exc)},
+            detail={"message": "Ink well test failed", "error": detail},
         ) from exc
 
     with ink_well_settings_lock:
@@ -4425,6 +5066,7 @@ def plotter_motors(
     check_token(x_plotter_token)
 
     enabled = bool(payload.get("enabled"))
+    preserved = None
     with hardware_lock:
         try:
             with serial.Serial(PLOTTER_PORT, timeout=1) as port:
@@ -4436,8 +5078,15 @@ def plotter_motors(
                             "message": "Motors already enabled; position calibration preserved.",
                             "position_invalidated": False,
                         }
-                response = raw_command(port, "EM,1,1\r" if enabled else "EM,0,0\r")
+                    # EM clears step counters — re-anchor offset to the current bed point.
+                    enable_result = enable_high_res_motors_preserving_bed_position(port)
+                    response = enable_result["response"]
+                    preserved = enable_result["preserved_bed_position"]
+                else:
+                    response = raw_command(port, "EM,0,0\r")
         except serial.SerialException as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        except RuntimeError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     if not response.startswith("OK"):
@@ -4454,7 +5103,13 @@ def plotter_motors(
         cached_hardware_state.pop("motor_enable_raw", None)
     if enabled:
         result["position_invalidated"] = False
-        result["message"] = "Motors enabled; position calibration preserved."
+        result["preserved_bed_position"] = preserved
+        result["message"] = (
+            "Motors enabled; step counters were cleared by the controller and "
+            "bed coordinates were re-anchored to the current physical position."
+            if preserved is not None
+            else "Motors enabled."
+        )
     else:
         with position_lock:
             invalidate_position_reference_unlocked("motors_disabled")
@@ -4523,6 +5178,89 @@ def plotter_set_home(
     }
 
 
+def plotter_calibrate_top_left(
+    request: Request,
+    x_plotter_token: Optional[str] = Header(default=None),
+):
+    """Stamp the current physical point as bed top-left after a free-hand park.
+
+    Intended sequence (operator UI modal):
+      1. Disable motors so the head can be moved by hand.
+      2. Park at the physical top-left (PCB corner).
+      3. Call this endpoint — enables high-res motors (EM clears step counters
+         at the parked point) and maps that point to bed (0, BED_HEIGHT).
+
+    Do **not** use the preserve-bed-position enable helper here: the whole point
+    is that the operator moved by hand to a new origin.
+    """
+    global position_bed_calibrated
+    require_localhost(request)
+    check_token(x_plotter_token)
+    require_hardware_idle()
+
+    top_left = {"x_mm": 0.0, "y_mm": BED_HEIGHT_MM}
+
+    with hardware_lock:
+        try:
+            with serial.Serial(PLOTTER_PORT, timeout=2) as port:
+                # EM,1,1 enables high-res and clears QS to 0 at the current point.
+                response = raw_command(port, "EM,1,1\r")
+                if not response.startswith("OK"):
+                    raise HTTPException(status_code=500, detail=f"Could not enable motors: {response!r}")
+                # CS keeps controller origin aligned with the cleared counters.
+                port.write(b"CS\r")
+                cs_response = port.readline().decode("ascii", errors="replace").strip()
+                if not cs_response.startswith("OK"):
+                    raise HTTPException(status_code=500, detail=f"Unexpected CS response: {cs_response!r}")
+                _a1, _a2, raw_after = read_step_position(port)
+        except serial.SerialException as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    invalidate_motor_resolution_cache()
+    with motor_resolution_cache_lock:
+        motor_resolution_cache["value"] = (1, 1)
+        motor_resolution_cache["checked_at"] = time.monotonic()
+    with hardware_state_lock:
+        cached_hardware_state.pop("motor_enable_raw", None)
+
+    global position_calibration_enabled
+    with position_lock:
+        # New calibration identity invalidates ink-well centre / paper anchors
+        # tied to the previous frame.
+        renew_position_calibration_unlocked()
+        position_calibration_enabled = True
+        position_offset["x_mm"] = top_left["x_mm"]
+        position_offset["y_mm"] = top_left["y_mm"]
+        position_bed_calibrated = True
+        set_current_position_unlocked(top_left["x_mm"], top_left["y_mm"])
+        set_home_position_unlocked(top_left["x_mm"], top_left["y_mm"])
+        mark_position_reference_unlocked("bed_calibrated")
+        save_position_offset_unlocked()
+        offset = dict(position_offset)
+        current = dict(position_current) if position_current is not None else dict(top_left)
+        home = dict(home_position) if home_position is not None else dict(top_left)
+        cal_id = position_calibration_id
+
+    publish_step_position_to_cache(_a1, _a2, raw_after)
+
+    return {
+        "ok": True,
+        "message": (
+            f"Bed top-left calibrated at (0, {BED_HEIGHT_MM:g}) mm. "
+            "Motors are on. Re-set the ink well centre if you use dipping."
+        ),
+        "position_estimate": current,
+        "home_position": home,
+        "position_offset": offset,
+        "bed_calibrated": True,
+        "calibration_enabled": True,
+        "position_calibration_id": cal_id,
+        "motors_enabled": True,
+        "controller_zero_response": cs_response,
+        "enable_response": response,
+    }
+
+
 def plotter_set_position(
     request: Request,
     payload: dict = Body(...),
@@ -4543,7 +5281,10 @@ def plotter_set_position(
             with serial.Serial(PLOTTER_PORT, timeout=1) as port:
                 motor_1, motor_2 = read_motor_resolution(port)
                 if reset_home and (motor_1, motor_2) != (1, 1):
-                    enable_response = raw_command(port, "EM,1,1\r")
+                    # Calibrate path issues CS next, which redefines origin; still
+                    # avoid a bare EM that would desync offset if CS were skipped.
+                    enable_result = enable_high_res_motors_preserving_bed_position(port)
+                    enable_response = enable_result["response"]
                     if not enable_response.startswith("OK"):
                         raise HTTPException(status_code=500, detail=f"Could not enable motors: {enable_response!r}")
                 _axis_1, _axis_2, raw_current = read_step_position(port)
@@ -4666,6 +5407,7 @@ def plotter_move(
     target_x = float(x_value) if absolute and x_value is not None else current["x_mm"] + x_delta
     target_y = float(y_value) if absolute and y_value is not None else current["y_mm"] + y_delta
     target_x, target_y = validate_bed_target(target_x, target_y)
+    check_motion_keepout(current, target_x, target_y)
 
     results = []
     with hardware_lock:
@@ -4758,11 +5500,9 @@ def plotter_jog(
     if max(abs(x_mm), abs(y_mm)) > 50:
         raise HTTPException(status_code=400, detail="Jog distance must be <= 50 mm per command")
 
-    raw_delta = bed_delta_to_raw_delta(x_mm, y_mm)
-    axis_1, axis_2 = xy_mm_to_steps(raw_delta["x_mm"], raw_delta["y_mm"])
     distance = (x_mm * x_mm + y_mm * y_mm) ** 0.5
-    duration_ms = max(40, int(round(distance / speed_mm_s * 1000)))
-    mark_manual_hardware_priority(duration_ms / 1000.0 + MANUAL_HARDWARE_PRIORITY_GRACE_S)
+    # Priority window: two segments if diagonal.
+    mark_manual_hardware_priority(max(2.0, distance / max(speed_mm_s, 1e-6) * 2) + MANUAL_HARDWARE_PRIORITY_GRACE_S)
 
     with hardware_lock:
         try:
@@ -4776,44 +5516,39 @@ def plotter_jog(
                 target_y = current["y_mm"] + y_mm
                 with position_lock:
                     calibration_enabled = position_calibration_enabled
-                with position_lock:
                     bed_calibrated = position_bed_calibrated
                 if calibration_enabled and bed_calibrated:
                     target_x, target_y = validate_bed_target(target_x, target_y)
+                    # Recompute deltas after clamp so we don't SM past the bed.
+                    x_mm = target_x - current["x_mm"]
+                    y_mm = target_y - current["y_mm"]
+                    check_motion_keepout(current, target_x, target_y)
                 elif not (math.isfinite(target_x) and math.isfinite(target_y)):
                     raise HTTPException(status_code=400, detail="Jog target must be finite")
-                move_response = raw_command(port, f"SM,{duration_ms},{axis_1},{axis_2}\r")
-                wait_for_motion_idle(port, max(2.0, duration_ms / 1000.0 + 1.0))
-                _axis_1_after, _axis_2_after, raw_after = read_step_position(port)
+                raw_after = _sm_bed_delta_on_port(port, x_mm, y_mm, speed_mm_s=speed_mm_s)
+                axis_1_after, axis_2_after, raw_after = read_step_position(port)
         except serial.SerialException as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         except TimeoutError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    if not move_response.startswith("OK"):
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "move_response": move_response,
-            },
-        )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     with position_lock:
         actual = current_position_estimate(raw_after) or {"x_mm": target_x, "y_mm": target_y}
         set_current_position_unlocked(actual["x_mm"], actual["y_mm"])
         save_position_offset_unlocked()
         current = dict(position_current)
+    publish_step_position_to_cache(axis_1_after, axis_2_after, raw_after)
 
     return {
         "ok": True,
         "x_mm": x_mm,
         "y_mm": y_mm,
         "target": {"x_mm": target_x, "y_mm": target_y},
-        "raw_delta_mm": raw_delta,
+        "raw_delta_mm": bed_delta_to_raw_delta(x_mm, y_mm),
         "position_estimate": current,
-        "axis_1_steps": axis_1,
-        "axis_2_steps": axis_2,
-        "duration_ms": duration_ms,
+        "motion": "direct_sm",
     }
 
 
@@ -4831,7 +5566,11 @@ def plotter_move_to(
     if "x_mm" not in payload or "y_mm" not in payload:
         raise HTTPException(status_code=400, detail="Provide both x_mm and y_mm")
     target_x, target_y = validate_bed_target(payload["x_mm"], payload["y_mm"])
+    current_pos = current_software_position()
+    check_motion_keepout(current_pos, target_x, target_y)
     speed_mm_s = float(payload.get("speed_mm_s", 60.0) or 60.0)
+    client_x = payload.get("client_x_mm")
+    client_y = payload.get("client_y_mm")
 
     if speed_mm_s <= 0:
         raise HTTPException(status_code=400, detail="speed_mm_s must be positive")
@@ -4840,20 +5579,43 @@ def plotter_move_to(
             status_code=400,
             detail=f"speed_mm_s must be <= {SAFE_MANUAL_MAX_XY_SPEED_MM_S:g}",
         )
+
+    mark_manual_hardware_priority(2.0 + MANUAL_HARDWARE_PRIORITY_GRACE_S)
+    client_position_error_mm = None
+    frame_snapped = False
+
     with hardware_lock:
         try:
             with serial.Serial(PLOTTER_PORT, timeout=2) as port:
                 require_enabled_high_resolution_motors(port)
                 _axis_1_now, _axis_2_now, raw_current = read_step_position(port)
-                current = current_position_estimate(raw_current)
-                if current is None:
-                    raise ValueError("No current position available")
+                with position_lock:
+                    before = apply_position_offset(raw_current)
+                    current = snap_position_estimate_into_bed_unlocked(raw_current)
+                    if current is None:
+                        raise ValueError("No current position available")
+                    if before is not None and (
+                        abs(before["x_mm"] - current["x_mm"]) > 0.05
+                        or abs(before["y_mm"] - current["y_mm"]) > 0.05
+                    ):
+                        frame_snapped = True
+                if client_x is not None and client_y is not None:
+                    try:
+                        client_position_error_mm = round(
+                            math.hypot(
+                                float(client_x) - current["x_mm"],
+                                float(client_y) - current["y_mm"],
+                            ),
+                            3,
+                        )
+                    except (TypeError, ValueError):
+                        client_position_error_mm = None
                 delta_x = target_x - current["x_mm"]
                 delta_y = target_y - current["y_mm"]
-                raw_delta = bed_delta_to_raw_delta(delta_x, delta_y)
-                axis_1_delta, axis_2_delta = xy_mm_to_steps(raw_delta["x_mm"], raw_delta["y_mm"])
-                distance = (delta_x * delta_x + delta_y * delta_y) ** 0.5
-                duration_ms = max(40, int(round(distance / speed_mm_s * 1000)))
+                distance = math.hypot(delta_x, delta_y)
+                mark_manual_hardware_priority(
+                    max(2.0, distance / max(speed_mm_s, 1e-6) * 2) + MANUAL_HARDWARE_PRIORITY_GRACE_S
+                )
 
                 if abs(delta_x) < 0.001 and abs(delta_y) < 0.001:
                     return {
@@ -4861,25 +5623,22 @@ def plotter_move_to(
                         "message": "Already at target",
                         "target": {"x_mm": target_x, "y_mm": target_y},
                         "current": current,
+                        "end": current,
+                        "client_position_error_mm": client_position_error_mm,
+                        "bed_frame_snapped": frame_snapped,
                     }
 
-                move_response = raw_command(port, f"SM,{duration_ms},{axis_1_delta},{axis_2_delta}\r")
-                wait_for_motion_idle(port, max(2.0, duration_ms / 1000.0 + 1.0))
-                _axis_1_after, _axis_2_after, raw_after = read_step_position(port)
+                # One smooth SM (true diagonal); duration is step-rate capped.
+                raw_after = _sm_bed_delta_on_port(port, delta_x, delta_y, speed_mm_s=speed_mm_s)
+                axis_1_after, axis_2_after, raw_after = read_step_position(port)
         except serial.SerialException as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=500, detail=f"Could not read current position: {exc}") from exc
         except TimeoutError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    if not move_response.startswith("OK"):
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "move_response": move_response,
-            },
-        )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     with position_lock:
         actual = current_position_estimate(raw_after)
@@ -4888,6 +5647,7 @@ def plotter_move_to(
         set_current_position_unlocked(actual["x_mm"], actual["y_mm"])
         save_position_offset_unlocked()
         end = dict(position_current)
+    publish_step_position_to_cache(axis_1_after, axis_2_after, raw_after)
 
     return {
         "ok": True,
@@ -4895,10 +5655,10 @@ def plotter_move_to(
         "start": current,
         "end": end,
         "delta": {"x_mm": delta_x, "y_mm": delta_y},
-        "raw_delta_mm": raw_delta,
-        "axis_1_steps": axis_1_delta,
-        "axis_2_steps": axis_2_delta,
-        "duration_ms": duration_ms,
+        "raw_delta_mm": bed_delta_to_raw_delta(delta_x, delta_y),
+        "motion": "direct_sm",
+        "client_position_error_mm": client_position_error_mm,
+        "bed_frame_snapped": frame_snapped,
     }
 
 
@@ -4927,12 +5687,22 @@ def operator_continue(request: Request, payload: dict = Body(default={})):
         dip_interval_s = payload.get("dip_interval_s")
         if auto_dip_enabled and dip_interval_s is None:
             dip_interval_s = plot_defaults.get("dip_interval_s")
+        break_long_strokes = payload.get("break_long_strokes")
+        if break_long_strokes is None:
+            break_long_strokes = plot_defaults.get("break_long_strokes", False)
+        else:
+            break_long_strokes = resolve_auto_dip_flag(break_long_strokes)
 
         with jobs_lock:
             job = jobs.get(prompt.get("job_id"))
             if job is None:
                 raise HTTPException(status_code=404, detail="Job not found")
-            configure_job_auto_dip(job, enabled=auto_dip_enabled, dip_interval_s=dip_interval_s)
+            configure_job_auto_dip(
+                job,
+                enabled=auto_dip_enabled,
+                dip_interval_s=dip_interval_s,
+                break_long_strokes=bool(break_long_strokes) if auto_dip_enabled else False,
+            )
             save_job_unlocked(job["id"])
 
     operator_event.set()

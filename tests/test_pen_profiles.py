@@ -24,6 +24,25 @@ class PenProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown pen profile"):
             pen_profiles.resolve_profile("unknown")
 
+    def test_job_fields_prefer_explicit_gradual_values(self):
+        fields = pen_profiles.job_fields_from_settings(
+            {
+                "pen_profile_id": "staedtler_marsmatic",
+                "gradual_ramp_mm": 3.0,
+                "gradual_exit_ramp_mm": 5.0,
+                "gradual_tail_mm": 0.25,
+                "gradual_segment_mm": 0.4,
+            }
+        )
+        self.assertEqual(fields["pen_profile_name"], "Staedtler Marsmatic (edited)")
+        self.assertEqual(fields["gradual_ramp_mm"], 3.0)
+        self.assertEqual(fields["gradual_exit_ramp_mm"], 5.0)
+
+    def test_custom_profile_is_available(self):
+        profile = pen_profiles.resolve_profile("custom")
+        self.assertEqual(profile["name"], "Custom")
+        self.assertIn("custom", [item["id"] for item in pen_profiles.profile_catalog()])
+
 
 if __name__ == "__main__":
     unittest.main()

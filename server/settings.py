@@ -107,6 +107,26 @@ def validate_soft_out_mm(value: float) -> float:
     return round(value, 3)
 
 
+def validate_gradual_distance_mm(value: float, name: str, *, max_mm: float = 50.0) -> float:
+    try:
+        value = float(value)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"{name} must be a number") from exc
+    if not math.isfinite(value) or not 0 <= value <= max_mm:
+        raise HTTPException(status_code=400, detail=f"{name} must be between 0 and {max_mm:g} mm")
+    return round(value, 4)
+
+
+def validate_gradual_segment_mm(value: float) -> float:
+    try:
+        value = float(value)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="gradual_segment_mm must be a number") from exc
+    if not math.isfinite(value) or not 0.1 <= value <= 5:
+        raise HTTPException(status_code=400, detail="gradual_segment_mm must be between 0.1 and 5 mm")
+    return round(value, 4)
+
+
 def validate_dip_interval(value: float) -> float:
     try:
         value = float(value)

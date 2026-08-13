@@ -5,17 +5,36 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Plotter Control</title>
   <style>
+    /* ── Functional 2D — Braun-inspired ─────────────────────────────────
+       Off-white field, graphite type, desaturated red spot.
+       Flat panels, tight radii, toggles / dials / sliders as the language.
+    */
     :root {
-      --bg: #f6f7f9;
-      --panel: #ffffff;
-      --ink: #18202a;
-      --muted: #667085;
-      --line: #cfd6df;
-      --accent: #0f766e;
-      --danger: #b42318;
-      --warn: #b54708;
-      --blue: #175cd3;
-      --shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+      --bg: #efece6;
+      --panel: #f7f5f0;
+      --panel-hi: #fffcf8;
+      --ink: #1c1b19;
+      --muted: #6f6a63;
+      --line: #d2cdc4;
+      --line-strong: #b8b2a8;
+      --spot: #b34a3c;
+      --spot-deep: #8f3a2f;
+      --spot-wash: rgba(179, 74, 60, 0.12);
+      --spot-ring: rgba(179, 74, 60, 0.22);
+      --ok: #5c6b54;
+      --ok-wash: rgba(92, 107, 84, 0.14);
+      --danger: #9c3a30;
+      --danger-wash: rgba(156, 58, 48, 0.12);
+      --warn: #a67c3d;
+      --warn-wash: rgba(166, 124, 61, 0.14);
+      /* aliases used by older rules */
+      --accent: var(--spot);
+      --blue: var(--spot);
+      --shadow: none;
+      --radius: 3px;
+      --radius-lg: 4px;
+      --font: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+      --mono: "SFMono-Regular", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
     }
 
     * { box-sizing: border-box; }
@@ -24,7 +43,8 @@
       margin: 0;
       background: var(--bg);
       color: var(--ink);
-      font: 14px/1.35 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font: 13.5px/1.4 var(--font);
+      letter-spacing: 0.01em;
     }
 
     header {
@@ -34,7 +54,7 @@
       justify-content: space-between;
       padding: 0 18px;
       border-bottom: 1px solid var(--line);
-      background: #ffffff;
+      background: var(--panel-hi);
     }
 
     .top-left {
@@ -46,13 +66,13 @@
 
     h1 {
       margin: 0;
-      font-size: 18px;
-      font-weight: 650;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
     }
 
-    .top-menu {
-      position: relative;
-    }
+    .top-menu { position: relative; }
 
     .top-menu-button {
       min-height: 32px;
@@ -78,14 +98,12 @@
       overflow: auto;
       display: none;
       border: 1px solid var(--line);
-      border-radius: 8px;
-      background: #ffffff;
-      box-shadow: 0 16px 38px rgba(16, 24, 40, 0.18);
+      border-radius: var(--radius-lg);
+      background: var(--panel-hi);
+      box-shadow: 0 12px 32px rgba(28, 27, 25, 0.12);
     }
 
-    .top-menu.open .top-menu-panel {
-      display: block;
-    }
+    .top-menu.open .top-menu-panel { display: block; }
 
     .menu-panel-head {
       display: flex;
@@ -94,22 +112,20 @@
       gap: 10px;
       padding: 10px 12px;
       border-bottom: 1px solid var(--line);
-      font-weight: 650;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      font-size: 12px;
     }
 
-    .menu-panel-body {
-      padding: 10px;
-    }
+    .menu-panel-body { padding: 10px; }
 
-    .recent-list {
-      display: grid;
-      gap: 8px;
-    }
+    .recent-list { display: grid; gap: 8px; }
 
     main {
       display: grid;
       grid-template-columns: minmax(300px, 420px) minmax(360px, 1fr);
-      gap: 14px;
+      gap: 12px;
       padding: 14px;
       max-width: 1540px;
       margin: 0 auto;
@@ -118,7 +134,7 @@
     section {
       background: var(--panel);
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: var(--radius-lg);
       box-shadow: var(--shadow);
       min-width: 0;
     }
@@ -130,9 +146,13 @@
       gap: 12px;
       padding: 10px 12px;
       border-bottom: 1px solid var(--line);
-      font-weight: 650;
+      font-weight: 600;
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
       cursor: pointer;
       user-select: none;
+      background: var(--panel-hi);
     }
 
     .section-title {
@@ -142,6 +162,16 @@
       min-width: 0;
       flex: 1 1 auto;
     }
+
+    .section-on-tick {
+      display: none;
+      margin-left: 6px;
+      color: var(--spot);
+      font-weight: 700;
+      font-size: 14px;
+      line-height: 1;
+    }
+    .section-on-tick.show { display: inline; }
 
     .collapse-toggle {
       flex: 0 0 auto;
@@ -158,51 +188,42 @@
       transform: rotate(90deg);
       transition: transform 120ms ease, background 120ms ease;
     }
-
     .collapse-toggle:hover {
-      background: #eef4ff;
+      background: var(--spot-wash);
       border-color: transparent;
+      color: var(--spot);
     }
-
-    section.collapsed .collapse-toggle {
-      transform: rotate(0deg);
-    }
-
-    section.collapsed .section-body {
-      display: none;
-    }
-
-    section.collapsed .section-head {
-      border-bottom: 0;
-    }
+    section.collapsed .collapse-toggle { transform: rotate(0deg); }
+    section.collapsed .section-body { display: none; }
+    section.collapsed .section-head { border-bottom: 0; }
 
     .section-body { padding: 12px; }
 
+    /* ── Toggle (Braun rocker language) ─────────────────────────────── */
     .module-switch {
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      font-size: 11px;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
       color: var(--muted);
       user-select: none;
     }
-
     .module-switch input {
       position: absolute;
       opacity: 0;
       pointer-events: none;
     }
-
     .switch-track {
       width: 42px;
       height: 22px;
       border-radius: 999px;
-      background: #d0d5dd;
+      background: #cfc9bf;
       position: relative;
       transition: background 120ms ease;
-      box-shadow: inset 0 0 0 1px rgba(16, 24, 40, 0.08);
+      box-shadow: inset 0 0 0 1px rgba(28, 27, 25, 0.08);
     }
-
     .switch-track::after {
       content: "";
       position: absolute;
@@ -211,19 +232,16 @@
       width: 16px;
       height: 16px;
       border-radius: 50%;
-      background: #fff;
-      box-shadow: var(--shadow);
+      background: var(--panel-hi);
+      box-shadow: 0 1px 2px rgba(28, 27, 25, 0.18);
       transition: transform 120ms ease;
     }
-
     .module-switch input:checked + .switch-track {
-      background: var(--accent);
+      background: var(--spot);
     }
-
     .module-switch input:checked + .switch-track::after {
       transform: translateX(20px);
     }
-
     .module-switch input:disabled + .switch-track {
       opacity: 0.7;
       cursor: wait;
@@ -231,29 +249,26 @@
 
     .stack {
       display: grid;
-      gap: 14px;
+      gap: 12px;
       align-content: start;
     }
 
     .bed-layout {
       display: grid;
       grid-template-columns: minmax(300px, 1fr) minmax(220px, 320px);
-      gap: 14px;
+      gap: 12px;
       align-items: start;
     }
-
     .bed-side {
       display: grid;
-      gap: 14px;
+      gap: 12px;
       align-content: start;
     }
-
     .bed-side dl {
       grid-template-columns: 92px minmax(0, 1fr);
       gap: 5px 9px;
       font-size: 12px;
     }
-
     .bed-side .info-row {
       grid-template-columns: 92px minmax(0, 1fr);
       gap: 8px;
@@ -262,14 +277,13 @@
 
     .status-dot {
       display: inline-flex;
-      width: 10px;
-      height: 10px;
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
       background: var(--muted);
       margin-right: 6px;
     }
-
-    .status-dot.ok { background: var(--accent); }
+    .status-dot.ok { background: var(--ok); }
     .status-dot.warn { background: var(--warn); }
     .status-dot.bad { background: var(--danger); }
 
@@ -279,38 +293,68 @@
       gap: 6px 12px;
       margin: 0;
     }
+    dt {
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
-    dt { color: var(--muted); }
-    dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-
+    /* ── Buttons ────────────────────────────────────────────────────── */
     button {
-      border: 1px solid #aeb8c4;
-      background: #ffffff;
+      border: 1px solid var(--line-strong);
+      background: var(--panel-hi);
       color: var(--ink);
-      border-radius: 7px;
-      min-height: 38px;
-      padding: 7px 10px;
+      border-radius: var(--radius);
+      min-height: 36px;
+      padding: 7px 12px;
       font: inherit;
-      font-weight: 650;
+      font-weight: 600;
+      letter-spacing: 0.02em;
       cursor: pointer;
       user-select: none;
+      transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
     }
-
-    button:hover { background: #eef4ff; border-color: #84adff; }
-    button:active, button.active { background: #d1fadf; border-color: #12b76a; }
-    button:disabled { opacity: 0.72; cursor: not-allowed; }
-    button.danger:hover { background: #fee4e2; border-color: #f97066; }
-    button.primary { background: var(--accent); border-color: var(--accent); color: white; }
-    button.primary:hover { background: #115e59; }
-    button.calibrate { background: #fff7ed; border-color: #fdba74; }
-    button.calibrate:hover { background: #ffedd5; border-color: #fb923c; }
+    button:hover {
+      background: #fff;
+      border-color: var(--ink);
+    }
+    button:active, button.active {
+      background: var(--spot-wash);
+      border-color: var(--spot);
+      color: var(--spot-deep);
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.danger:hover {
+      background: var(--danger-wash);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+    button.primary {
+      background: var(--spot);
+      border-color: var(--spot);
+      color: #fff;
+    }
+    button.primary:hover {
+      background: var(--spot-deep);
+      border-color: var(--spot-deep);
+    }
+    button.calibrate {
+      background: var(--panel-hi);
+      border-color: var(--spot);
+      color: var(--spot-deep);
+    }
+    button.calibrate:hover {
+      background: var(--spot-wash);
+    }
     button.busy,
     button.primary.busy,
     button.danger.busy,
     button.calibrate.busy {
-      background: #d1fadf;
-      border-color: #12b76a;
-      color: #065f46;
+      background: var(--ok-wash);
+      border-color: var(--ok);
+      color: var(--ok);
       cursor: wait;
     }
 
@@ -326,25 +370,25 @@
       border: 0;
     }
 
+    /* ── Jog pad (dials / hard keys) ─────────────────────────────────── */
     .jog {
       display: grid;
       grid-template-columns: repeat(3, 36px);
       grid-template-rows: repeat(3, 36px);
       justify-content: center;
-      gap: 5px;
+      gap: 4px;
     }
-
     .jog button {
       width: 36px;
       min-height: 36px;
       padding: 0;
-      font-size: 17px;
+      font-size: 15px;
       line-height: 1;
+      border-radius: var(--radius);
     }
-
     .jog .up { grid-column: 2; grid-row: 1; }
     .jog .left { grid-column: 1; grid-row: 2; }
-    .jog .stop { grid-column: 2; grid-row: 2; font-size: 13px; }
+    .jog .stop { grid-column: 2; grid-row: 2; font-size: 11px; letter-spacing: 0.04em; }
     .jog .right { grid-column: 3; grid-row: 2; }
     .jog .down { grid-column: 2; grid-row: 3; }
 
@@ -375,28 +419,48 @@
       gap: 6px;
       align-items: center;
     }
-
     .pen-control label {
       grid-column: 1 / -1;
       color: var(--muted);
-      font-size: 12px;
-      font-weight: 650;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
     }
-
     .pen-control input {
       width: 100%;
-      height: 38px;
+      height: 36px;
       border: 1px solid var(--line);
-      border-radius: 7px;
+      border-radius: var(--radius);
       padding: 6px;
       text-align: center;
       font: inherit;
-      font-weight: 650;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      background: var(--panel-hi);
+      color: var(--ink);
+    }
+    .pen-control input:focus {
+      outline: none;
+      border-color: var(--spot);
+      box-shadow: 0 0 0 2px var(--spot-ring);
+    }
+    .pen-control button {
+      min-height: 36px;
+      padding: 0;
     }
 
-    .pen-control button {
-      min-height: 38px;
-      padding: 0;
+    select, input[type="number"], input[type="text"] {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--panel-hi);
+      color: var(--ink);
+      font: inherit;
+    }
+    select:focus, input[type="number"]:focus, input[type="text"]:focus {
+      outline: none;
+      border-color: var(--spot);
+      box-shadow: 0 0 0 2px var(--spot-ring);
     }
 
     .control-hint {
@@ -415,10 +479,12 @@
       gap: 12px;
       margin-bottom: 10px;
     }
-
     .control-row-label {
       color: var(--muted);
-      font-weight: 650;
+      font-weight: 600;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
     }
 
     .spec-note {
@@ -426,26 +492,121 @@
       min-height: 18px;
       color: var(--muted);
       font-size: 12px;
-      line-height: 1.35;
+      line-height: 1.4;
       overflow-wrap: anywhere;
     }
     .spec-note.warn { color: var(--warn); }
 
     input[type="range"] { width: 100%; }
 
+    /* ── Manual speed dial ──────────────────────────────────────────── */
+    .manual-speed-block { margin-top: 10px; }
+    .manual-speed-block .control-row { margin-bottom: 6px; }
+    .manual-speed-wrap {
+      position: relative;
+      padding: 6px 0 18px;
+    }
+    .manual-speed-input {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      outline: none;
+      cursor: pointer;
+      background: #cfc9bf;
+    }
+    .manual-speed-input::-webkit-slider-runnable-track {
+      height: 8px;
+      border-radius: 999px;
+      background: transparent;
+    }
+    .manual-speed-input::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      margin-top: -5px;
+      border-radius: 50%;
+      background: var(--panel-hi);
+      border: 2px solid var(--ink);
+      box-shadow: 0 1px 2px rgba(28, 27, 25, 0.15);
+    }
+    .manual-speed-input::-moz-range-track {
+      height: 8px;
+      border-radius: 999px;
+      background: transparent;
+    }
+    .manual-speed-input::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--panel-hi);
+      border: 2px solid var(--ink);
+      box-shadow: 0 1px 2px rgba(28, 27, 25, 0.15);
+    }
+    .manual-speed-input.over-safe::-webkit-slider-thumb {
+      border-color: var(--spot);
+      box-shadow: 0 0 0 3px var(--spot-ring);
+    }
+    .manual-speed-input.over-safe::-moz-range-thumb {
+      border-color: var(--spot);
+      box-shadow: 0 0 0 3px var(--spot-ring);
+    }
+    .manual-speed-cutoffs {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 18px;
+      height: 0;
+      pointer-events: none;
+    }
+    .manual-speed-cutoff {
+      position: absolute;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      line-height: 1.15;
+      white-space: nowrap;
+    }
+    .manual-speed-cutoff::before {
+      content: "";
+      width: 1px;
+      height: 10px;
+      margin-bottom: 2px;
+      background: var(--ink);
+      opacity: 0.45;
+    }
+    .manual-speed-cutoff.danger { color: var(--spot); }
+    .manual-speed-cutoff.danger::before {
+      background: var(--spot);
+      opacity: 0.9;
+    }
+    #speedValue.warn {
+      color: var(--spot);
+      font-weight: 700;
+    }
+
+    /* ── Bed map ────────────────────────────────────────────────────── */
     .plot-area {
       position: relative;
       width: 100%;
       aspect-ratio: 2 / 3;
       min-height: 240px;
       background:
-        linear-gradient(to right, rgba(24, 32, 42, 0.08) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(24, 32, 42, 0.08) 1px, transparent 1px),
-        #fbfcfe;
+        linear-gradient(to right, rgba(28, 27, 25, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(28, 27, 25, 0.06) 1px, transparent 1px),
+        var(--panel-hi);
       background-size: calc(100% / 12) calc(100% / 18);
       border: 1px solid var(--line);
-      border-radius: 7px;
-      overflow: hidden;
+      border-radius: var(--radius);
+      overflow: visible;
       touch-action: none;
     }
 
@@ -463,44 +624,37 @@
       gap: 8px;
       width: 136px;
       padding: 9px;
-      border: 1px solid rgba(174, 184, 196, 0.9);
-      border-radius: 7px;
-      background: #ffffff;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--panel-hi);
       touch-action: manipulation;
     }
-
-    .bed-jog .jog {
-      justify-content: start;
-    }
+    .bed-jog .jog { justify-content: start; }
 
     .jog-step {
       display: grid;
       grid-template-columns: 1fr;
       gap: 5px;
     }
-
     .jog-step output {
       justify-self: center;
       min-width: 58px;
       padding: 2px 6px;
       border: 1px solid var(--line);
       border-radius: 999px;
-      background: #fbfcfe;
+      background: var(--panel);
       color: var(--muted);
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 650;
+      font-variant-numeric: tabular-nums;
       text-align: center;
     }
-
-    .jog-step input[type="range"] {
-      width: 100%;
-    }
+    .jog-step input[type="range"] { width: 100%; }
 
     .axis-x, .axis-y {
       position: absolute;
-      background: rgba(102, 112, 133, 0.45);
+      background: rgba(28, 27, 25, 0.18);
     }
-
     .axis-x { left: 0; right: 0; top: 50%; height: 1px; }
     .axis-y { top: 0; bottom: 0; left: 50%; width: 1px; }
 
@@ -512,66 +666,25 @@
       border-radius: 50%;
     }
 
-    .well-marker {
+    .pcb-marker {
       position: absolute;
-      display: none;
-      transform: translate(-50%, -50%);
-      border: 2px dashed var(--danger);
-      border-radius: 50%;
-      background: rgba(180, 35, 24, 0.08);
+      left: 0;
+      top: 0;
+      width: 52px;
+      height: 34px;
+      transform: translate(-2px, -2px);
+      border: 1px solid var(--line-strong);
+      border-radius: 2px;
+      background:
+        radial-gradient(circle at 13px 11px, #d6d1c8 0 2px, transparent 2px),
+        radial-gradient(circle at 28px 11px, #d6d1c8 0 2px, transparent 2px),
+        radial-gradient(circle at 43px 11px, #d6d1c8 0 2px, transparent 2px),
+        linear-gradient(90deg, transparent 0 9px, rgba(28, 27, 25, 0.12) 9px 11px, transparent 11px),
+        #8a857c;
+      box-shadow: none;
       pointer-events: none;
       z-index: 3;
     }
-
-    .home-marker {
-      left: 0%;
-      top: 100%;
-      width: 18px;
-      height: 18px;
-      border: 2px solid var(--muted);
-      color: var(--muted);
-      background: white;
-      font-size: 12px;
-      z-index: 4;
-    }
-
-    .calibration-marker {
-      position: absolute;
-      left: 0%;
-      top: 0%;
-      width: 20px;
-      height: 20px;
-      transform: translate(-50%, -50%);
-      border: 2px solid var(--warn);
-      color: var(--warn);
-      background: #ffffff;
-      display: grid;
-      place-items: center;
-      font-size: 13px;
-      font-weight: 800;
-      border-radius: 50%;
-      z-index: 4;
-      pointer-events: none;
-    }
-
-    .pcb-marker {
-      position: absolute;
-      left: -8%;
-      top: 7%;
-      width: 58px;
-      height: 38px;
-      border: 2px solid #047857;
-      border-radius: 6px;
-      background:
-        radial-gradient(circle at 13px 11px, #d1fae5 0 2px, transparent 2px),
-        radial-gradient(circle at 28px 11px, #d1fae5 0 2px, transparent 2px),
-        radial-gradient(circle at 43px 11px, #d1fae5 0 2px, transparent 2px),
-        linear-gradient(90deg, transparent 0 9px, rgba(209, 250, 229, 0.7) 9px 11px, transparent 11px),
-        #059669;
-      box-shadow: 0 1px 2px rgba(16, 24, 40, 0.18);
-      pointer-events: none;
-    }
-
     .pcb-marker::before {
       content: "";
       position: absolute;
@@ -579,49 +692,59 @@
       bottom: 7px;
       width: 22px;
       height: 13px;
-      border-radius: 3px;
-      background: #064e3b;
+      border-radius: 2px;
+      background: #3a3834;
     }
-
     .pcb-marker::after {
       content: "PCB";
       position: absolute;
       right: 5px;
       bottom: 6px;
-      color: #ecfdf5;
+      color: #f0ebe3;
       font-size: 9px;
-      font-weight: 800;
-      letter-spacing: 0;
+      font-weight: 700;
+      letter-spacing: 0.06em;
     }
 
     .head-marker {
-      width: 24px;
-      height: 24px;
-      background: var(--blue);
-      color: white;
-      font-size: 12px;
-      font-weight: 800;
-      box-shadow: 0 0 0 4px rgba(23, 92, 211, 0.16);
+      width: 22px;
+      height: 22px;
+      background: var(--spot);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      box-shadow: 0 0 0 3px var(--spot-ring);
       cursor: grab;
       touch-action: none;
       z-index: 5;
     }
-
     .head-marker.dragging {
       cursor: grabbing;
-      box-shadow: 0 0 0 6px rgba(23, 92, 211, 0.22);
+      box-shadow: 0 0 0 5px var(--spot-ring);
+    }
+
+    .home-marker {
+      width: 18px;
+      height: 18px;
+      border: 2px solid var(--ink);
+      background: var(--panel-hi);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 700;
+      z-index: 4;
     }
 
     .bed-label {
       position: absolute;
       color: var(--muted);
-      font-size: 11px;
-      background: rgba(255, 255, 255, 0.78);
-      padding: 1px 3px;
-      border-radius: 3px;
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: rgba(247, 245, 240, 0.9);
+      padding: 1px 4px;
+      border-radius: 2px;
       pointer-events: none;
     }
-
     .bed-label.top { top: 4px; transform: translateX(-50%); }
     .bed-label.left { left: 4px; transform: translateY(50%); }
     .bed-label.bottom { bottom: 4px; transform: translateX(-50%); }
@@ -629,33 +752,32 @@
 
     .sheet-marker {
       position: absolute;
-      border: 2px solid rgba(15, 118, 110, 0.85);
-      background: rgba(20, 184, 166, 0.08);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+      border: 1px solid var(--ok);
+      background: var(--ok-wash);
+      box-shadow: none;
       display: none;
       pointer-events: none;
       z-index: 1;
     }
-
     .sheet-marker.warn {
-      border-color: rgba(180, 35, 24, 0.9);
-      background: rgba(244, 63, 94, 0.12);
+      border-color: var(--danger);
+      background: var(--danger-wash);
     }
-
     .sheet-marker::after {
       content: attr(data-label);
       position: absolute;
       left: 4px;
       top: 4px;
-      color: var(--accent);
-      background: rgba(255, 255, 255, 0.86);
-      border-radius: 4px;
+      color: var(--ok);
+      background: rgba(255, 252, 248, 0.92);
+      border-radius: 2px;
       padding: 1px 4px;
-      font-size: 11px;
-      font-weight: 750;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
       white-space: nowrap;
     }
-
     .sheet-marker.warn::after { color: var(--danger); }
 
     .plot-preview {
@@ -664,20 +786,21 @@
       overflow: hidden;
       pointer-events: none;
       z-index: 2;
-      border: 1px solid rgba(23, 92, 211, 0.45);
-      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(28, 27, 25, 0.35);
+      background: rgba(255, 252, 248, 0.2);
     }
-
+    .plot-preview.warn {
+      border-color: var(--danger);
+      background: var(--danger-wash);
+      box-shadow: 0 0 0 1px var(--danger-wash);
+    }
     .plot-preview img {
       position: absolute;
-      left: 0;
-      top: 0;
       display: block;
       opacity: 0.72;
       mix-blend-mode: multiply;
       object-fit: fill;
     }
-
     .plot-preview::after {
       content: attr(data-label);
       position: absolute;
@@ -687,12 +810,29 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      color: var(--blue);
-      background: rgba(255, 255, 255, 0.88);
-      border-radius: 4px;
+      color: var(--ink);
+      background: rgba(255, 252, 248, 0.92);
+      border-radius: 2px;
       padding: 1px 4px;
-      font-size: 11px;
-      font-weight: 750;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      z-index: 1;
+    }
+    .plot-preview.warn::after {
+      color: var(--danger);
+    }
+
+    .well-marker {
+      position: absolute;
+      display: none;
+      transform: translate(-50%, -50%);
+      border: 1px dashed var(--spot);
+      border-radius: 50%;
+      background: var(--spot-wash);
+      pointer-events: none;
+      z-index: 3;
     }
 
     .target-marker {
@@ -711,7 +851,6 @@
       border-collapse: collapse;
       table-layout: fixed;
     }
-
     .jobs th, .jobs td {
       border-bottom: 1px solid var(--line);
       padding: 7px 6px;
@@ -721,8 +860,13 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-
-    .jobs th { color: var(--muted); font-weight: 650; }
+    .jobs th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
     .jobs .id { width: 120px; }
     .jobs .status { width: 95px; }
     .jobs .actions { width: 42px; text-align: right; }
@@ -742,26 +886,24 @@
       width: min(420px, calc(100vw - 28px));
       transform: translate(-50%, -12px);
       border: 1px solid var(--line);
-      border-left: 4px solid var(--accent);
-      border-radius: 8px;
-      background: #ffffff;
-      box-shadow: 0 16px 38px rgba(16, 24, 40, 0.2);
+      border-left: 3px solid var(--spot);
+      border-radius: var(--radius-lg);
+      background: var(--panel-hi);
+      box-shadow: 0 12px 32px rgba(28, 27, 25, 0.14);
       padding: 11px 42px 11px 12px;
       color: var(--ink);
-      font-weight: 650;
+      font-weight: 600;
       opacity: 0;
       pointer-events: none;
       transition: opacity 140ms ease, transform 140ms ease;
     }
-
     .status-modal.show {
       opacity: 1;
       transform: translate(-50%, 0);
       pointer-events: auto;
     }
-
     .status-modal.error { border-left-color: var(--danger); }
-    .status-modal.busy { border-left-color: var(--blue); }
+    .status-modal.busy { border-left-color: var(--ink); }
 
     .status-modal-close {
       position: absolute;
@@ -777,18 +919,216 @@
       font-size: 18px;
       line-height: 1;
     }
+    .status-modal-close:hover {
+      background: var(--bg);
+      border-color: transparent;
+    }
 
-    .status-modal-close:hover { background: #f2f4f7; border-color: transparent; }
+    .dialog-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(28, 27, 25, 0.4);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .dialog-modal-backdrop.show { display: flex; }
+    .dialog-modal {
+      width: min(440px, 100%);
+      background: var(--panel-hi);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 16px 40px rgba(28, 27, 25, 0.18);
+      padding: 16px 18px 14px;
+      color: var(--ink);
+    }
+    .dialog-modal h2 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .dialog-modal p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .dialog-modal ol {
+      margin: 0 0 14px;
+      padding-left: 1.25em;
+      color: var(--ink);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .dialog-modal .dialog-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
 
     .kbd {
       display: inline-block;
       border: 1px solid var(--line);
-      border-bottom-color: #98a2b3;
-      background: #ffffff;
-      border-radius: 5px;
-      padding: 1px 6px;
-      font-weight: 650;
-      color: #344054;
+      border-radius: 2px;
+      padding: 0 5px;
+      background: var(--panel);
+      font-size: 11px;
+      font-family: var(--mono);
+    }
+
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    .info-row {
+      display: grid;
+      grid-template-columns: 120px minmax(0, 1fr);
+      gap: 6px 12px;
+      margin: 0 0 6px;
+      font-size: 13px;
+    }
+    .info-row dt { color: var(--muted); }
+    .info-row dd { margin: 0; }
+
+    .job-card {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px 10px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--panel-hi);
+    }
+    .job-card .job-id {
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: 0.02em;
+    }
+    .job-card .job-meta,
+    .job-card .job-timing,
+    .job-card .job-details,
+    .job-card .job-message {
+      color: var(--muted);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    .job-card .job-layer,
+    .job-card .job-meta,
+    .job-card .job-timing,
+    .job-card .job-details,
+    .job-card .job-message {
+      grid-column: 1 / -1;
+    }
+    .job-card .job-layer {
+      color: var(--ink);
+      font-weight: 700;
+    }
+    .job-details {
+      display: grid;
+      grid-template-columns: 76px minmax(0, 1fr);
+      gap: 4px 10px;
+      margin: 2px 0 0;
+    }
+    .job-details dt {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 10px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .job-details dd {
+      min-width: 0;
+      margin: 0;
+      color: var(--ink);
+    }
+    .job-message {
+      margin-top: 2px;
+      padding: 6px 8px;
+      border-left: 2px solid var(--spot);
+      background: var(--spot-wash);
+      color: var(--ink) !important;
+    }
+    .job-card .job-timing { color: var(--muted); }
+
+    .job-controls {
+      grid-column: 1 / -1;
+      display: grid;
+      gap: 8px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+    .job-controls .toolbar {
+      margin-top: 0;
+      align-items: center;
+    }
+    .job-controls label {
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+    .job-controls input { max-width: 96px; }
+
+    .job-command-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .job-command-bar button:disabled {
+      border-color: var(--line);
+      background: var(--bg);
+      color: var(--muted);
+      opacity: 1;
+    }
+
+    .status-pill {
+      align-self: start;
+      border-radius: 2px;
+      padding: 2px 7px;
+      color: var(--ink);
+      background: var(--bg);
+      border: 1px solid var(--line);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .status-pill.running,
+    .status-pill.queued_for_resume {
+      color: var(--spot-deep);
+      background: var(--spot-wash);
+      border-color: rgba(179, 74, 60, 0.35);
+    }
+    .status-pill.queued,
+    .status-pill.queued_for_operator,
+    .status-pill.waiting_for_operator {
+      color: var(--warn);
+      background: var(--warn-wash);
+      border-color: rgba(166, 124, 61, 0.35);
+    }
+    .status-pill.paused {
+      color: var(--danger);
+      background: var(--danger-wash);
+      border-color: rgba(156, 58, 48, 0.35);
+    }
+    .status-pill.done {
+      color: var(--ok);
+      background: var(--ok-wash);
+      border-color: rgba(92, 107, 84, 0.35);
+    }
+
+    .empty-state {
+      color: var(--muted);
+      border: 1px dashed var(--line);
+      border-radius: var(--radius);
+      padding: 10px;
+      background: var(--panel-hi);
     }
 
     .info-grid {
@@ -796,22 +1136,12 @@
       gap: 8px;
     }
 
-    .info-row {
-      display: grid;
-      grid-template-columns: 110px minmax(0, 1fr);
-      gap: 10px;
-      align-items: center;
-    }
-
     .info-label {
       color: var(--muted);
-      font-weight: 650;
-    }
-
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-      font-size: 12px;
-      overflow-wrap: anywhere;
+      font-weight: 600;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
     }
 
     .job-groups {
@@ -826,30 +1156,15 @@
 
     .job-group-title {
       color: var(--muted);
-      font-size: 12px;
-      font-weight: 800;
+      font-size: 11px;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.06em;
     }
 
     .job-list {
       display: grid;
       gap: 8px;
-    }
-
-    .job-card {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 6px 10px;
-      padding: 9px 10px;
-      border: 1px solid var(--line);
-      border-radius: 7px;
-      background: #ffffff;
-    }
-
-    .job-card .job-id {
-      font-weight: 800;
-      overflow-wrap: anywhere;
     }
 
     .job-delete {
@@ -866,8 +1181,8 @@
 
     .job-delete:hover {
       color: var(--danger);
-      background: #fee4e2;
-      border-color: #f97066;
+      background: var(--danger-wash);
+      border-color: var(--danger);
     }
 
     .job-delete:disabled {
@@ -884,132 +1199,24 @@
       line-height: 1;
     }
 
-    .job-card .job-layer,
-    .job-card .job-meta,
-    .job-card .job-timing,
-    .job-card .job-details,
-    .job-card .job-message {
-      color: var(--muted);
+    label.mono {
+      font-family: var(--font);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mono {
+      font-family: var(--mono);
       font-size: 12px;
+      font-variant-numeric: tabular-nums;
       overflow-wrap: anywhere;
     }
 
-    .job-card .job-layer,
-    .job-card .job-meta,
-    .job-card .job-timing,
-    .job-card .job-details,
-    .job-card .job-message {
+    /* Pen profile select / dial-like controls */
+    .pen-control select {
       grid-column: 1 / -1;
-    }
-
-    .job-card .job-layer {
-      color: var(--ink);
-      font-weight: 700;
-    }
-
-    .job-details {
-      display: grid;
-      grid-template-columns: 76px minmax(0, 1fr);
-      gap: 4px 10px;
-      margin: 2px 0 0;
-    }
-
-    .job-details dt {
-      color: var(--muted);
-      font-weight: 650;
-    }
-
-    .job-details dd {
-      min-width: 0;
-      margin: 0;
-      color: #344054;
-    }
-
-    .job-message {
-      margin-top: 2px;
-      padding: 6px 8px;
-      border-left: 3px solid var(--accent);
-      background: #f0fdfa;
-      color: #344054 !important;
-    }
-
-    .job-card .job-timing {
-      color: #4b5563;
-    }
-
-    .job-controls {
-      grid-column: 1 / -1;
-      display: grid;
-      gap: 8px;
-      margin-top: 8px;
-      padding-top: 8px;
-      border-top: 1px solid var(--line);
-    }
-
-    .job-controls .toolbar {
-      margin-top: 0;
-      align-items: center;
-    }
-
-    .job-controls label {
-      min-width: 0;
-      flex-wrap: wrap;
-    }
-
-    .job-controls input {
-      max-width: 96px;
-    }
-
-    .job-command-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 14px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--line);
-    }
-
-    .job-command-bar button:disabled {
-      border-color: var(--line);
-      background: #f2f4f7;
-      color: #98a2b3;
-      opacity: 1;
-    }
-
-    .status-pill {
-      align-self: start;
-      border-radius: 999px;
-      padding: 2px 8px;
-      color: #344054;
-      background: #f2f4f7;
-      font-size: 12px;
-      font-weight: 800;
-    }
-
-    .status-pill.running,
-    .status-pill.queued_for_resume {
-      color: #075985;
-      background: #e0f2fe;
-    }
-
-    .status-pill.queued,
-    .status-pill.queued_for_operator,
-    .status-pill.waiting_for_operator {
-      color: #854d0e;
-      background: #fef3c7;
-    }
-
-    .status-pill.paused {
-      color: #7c2d12;
-      background: #ffedd5;
-    }
-
-    .empty-state {
-      color: var(--muted);
-      border: 1px dashed var(--line);
-      border-radius: 7px;
-      padding: 10px;
-      background: #fbfcfe;
+      width: 100%;
+      height: 36px;
+      padding: 0 8px;
     }
 
     @media (max-width: 820px) {
@@ -1017,11 +1224,8 @@
       .bed-layout { grid-template-columns: 1fr; }
       .plot-area { min-height: 300px; }
     }
-
     @media (max-width: 620px) {
-      .bed-stage {
-        grid-template-columns: 1fr;
-      }
+      .bed-stage { grid-template-columns: 1fr; }
       .bed-jog {
         width: 124px;
         padding: 7px;
@@ -1035,11 +1239,16 @@
         width: 32px;
         min-height: 32px;
       }
-      header { height: auto; min-height: 52px; align-items: flex-start; flex-direction: column; padding: 10px 14px; }
-      .top-left { width: 100%; justify-content: space-between; }
-      .top-menu-panel { left: auto; right: 0; }
+      header {
+        height: auto;
+        min-height: 52px;
+        align-items: flex-start;
+        flex-direction: column;
+        padding: 10px 14px;
+      }
     }
-  </style>
+</style>
+
 </head>
 <body>
   <header>
@@ -1081,24 +1290,15 @@
             <button id="setHome">Set Home</button>
             <button id="returnHome">Home</button>
           </div>
-          <div class="pen-grid">
-            <div class="pen-control">
-              <label for="pauseClearanceValue">Pause clearance</label>
-              <button id="pauseClearanceMinus" title="Lower the emergency pause-clearance value by 5">-</button>
-              <input id="pauseClearanceValue" type="number" min="0" max="100" step="1" value="100">
-              <button id="pauseClearancePlus" title="Raise the emergency pause-clearance value by 5">+</button>
-            </div>
-          </div>
           <div class="spec-note">
-            Pause clearance is commanded after plotting stops; Continue keeps the pen raised until the next stroke.
-            Pen up/down heights are set under <strong>Calibration</strong>.
+            Pen heights, soft-lift / profile, and pause clearance are in the <strong>Pen</strong> panel.
           </div>
         </div>
       </section>
 
       <section>
         <div class="section-head">
-          <span>Calibration</span>
+          <span>Calibration<span id="calibrationOnTick" class="section-on-tick" title="Plot-bed calibration is ON">✓</span></span>
           <label class="module-switch" title="Toggle use of saved plot-bed calibration">
             <span>OFF</span>
             <input id="calibrationEnabled" type="checkbox" checked>
@@ -1112,42 +1312,52 @@
             <button
               id="calibrateTopLeft"
               class="calibrate"
-              title="Move the carriage to the top-left corner of the bed, nearest the PCB marker, then click to set XY = 0,914.4 mm."
-            >Set Bed Top Left</button>
+              title="Free-move calibrate: motors turn off, you park at the physical top-left, then confirm to enable motors and set bed origin."
+            >Calibrate bed…</button>
           </div>
           <div class="spec-note" id="calibrationStatus">Saved bed calibration is used for absolute moves.</div>
 
-          <div class="spec-note" style="margin:14px 0 8px"><strong>Pen height (Z)</strong></div>
-          <div class="form-row" style="margin-bottom:12px">
-            <label for="penProfile">Pen profile</label>
-            <select id="penProfile">
-              <option value="standard">Standard</option>
-            </select>
-            <div class="control-hint" id="penProfileHint">
-              Standard AxiDraw pen lowering and raising.
-            </div>
-          </div>
+          <div class="spec-note" style="margin:14px 0 8px"><strong>Pen heights (Z)</strong></div>
           <div class="toolbar">
-            <button id="penZUp" type="button" title="Raise Z (Shift+↑)">Z ↑</button>
-            <button id="penZDown" type="button" title="Lower Z (Shift+↓)">Z ↓</button>
             <button
-              id="penSetMaxLift"
-              class="calibrate"
-              title="Save the current Z height as Pen up (raised / travel height)."
-            >Set Max Lift</button>
+              id="penSetupWizard"
+              class="calibrate primary"
+              title="Guided setup: raise to top, mount pen, lower to paper, save heights with room for gradual soft-in/out."
+            >Calibrate pen…</button>
             <button
-              id="penSetMaxLower"
+              id="penCalibrate"
               class="calibrate"
-              title="Save the current Z height as Pen down (on-paper drawing height)."
-            >Set Max Lower</button>
+              title="Contact-dot ladder + clearance dashes to verify contact and pen-up clearance."
+            >Run Pen Test Strip</button>
           </div>
           <div class="spec-note" id="penZJogStatus" style="margin-top:6px">
             Live Z: <span id="penLiveHeight">—</span>/100
             (0 = map deepest · 100 = map highest).
-            Jog with <strong>Z ↑/↓</strong> or <strong>Shift+↑/↓</strong> until motion stops, then
-            <strong>Set Max Lift</strong> (clear of paper) and <strong>Set Max Lower</strong> (nib on paper).
+            Use <strong>Calibrate pen…</strong> so mounting leaves enough Z travel for gradual entry/exit.
+            Saved heights appear under <strong>Pen</strong>.
           </div>
-          <div class="pen-grid" style="margin-top:10px">
+          <div class="spec-note" style="margin-top:8px">
+            Mount tip: first paper contact should land mid-map (about 50–78), not near 0 or 100 —
+            that leaves lift above the paper and press room below for soft-in/out.
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="section-head">Pen</div>
+        <div class="section-body">
+          <div class="form-row" style="margin-bottom:12px">
+            <label for="penProfile">Profile</label>
+            <select id="penProfile">
+              <option value="standard">Standard</option>
+            </select>
+            <div class="control-hint" id="penProfileHint">
+              Pick a preset to fill the stroke Z distances, or edit the fields for a custom profile.
+            </div>
+          </div>
+
+          <div class="spec-note" style="margin-bottom:8px"><strong>Heights</strong></div>
+          <div class="pen-grid">
             <div class="pen-control">
               <label for="penUpValue">Pen up (max lift)</label>
               <button id="penUpMinus" title="Lower the pen-up value by 5">-</button>
@@ -1160,53 +1370,56 @@
               <input id="penDownValue" type="number" min="0" max="100" step="1" value="35">
               <button id="penDownPlus" title="Raise the pen-down value by 5">+</button>
             </div>
+            <div class="pen-control">
+              <label for="pauseClearanceValue">Pause clearance</label>
+              <button id="pauseClearanceMinus" title="Lower the emergency pause-clearance value by 5">-</button>
+              <input id="pauseClearanceValue" type="number" min="0" max="100" step="1" value="100">
+              <button id="pauseClearancePlus" title="Raise the emergency pause-clearance value by 5">+</button>
+              <div class="control-hint">Raised after a plot pauses; Continue keeps pen up until the next stroke</div>
+            </div>
           </div>
-          <div class="toolbar" style="margin-top:10px">
-            <button
-              id="penSeat"
-              class="calibrate"
-              title="After max lift/lower: move Z a few stops above max lower so you can mount the pen with a light paper mark, leaving Z room both ways."
-            >Seat Pen</button>
-            <button
-              id="penCalibrate"
-              class="calibrate"
-              title="Contact-dot ladder + clearance dashes to check contact and pen-up clearance."
-            >Run Pen Test Strip</button>
-          </div>
-          <div class="spec-note" style="margin-top:8px">
-            Typical order:
-            (1) Set Bed Top Left
-            (2) Jog Z → <strong>Set Max Lift</strong> (clear of paper) and <strong>Set Max Lower</strong> (deepest drawing press)
-            (3) <strong>Seat Pen</strong> — Z rises a few stops above max lower; mount the pen so the nib just leaves a mark
-            (4) Optional: Run Pen Test Strip.
-            Seating above max lower keeps press room below and lift room above for Z modulation.
-          </div>
-        </div>
-      </section>
 
-      <section>
-        <div class="section-head">Speeds</div>
-        <div class="section-body">
-          <div class="form-row">
-            <label for="speed">Manual XY — arrows and blue-marker moves</label>
-            <output id="speedValue">90 mm/s</output>
-            <input id="speed" type="range" min="20" max="200" step="5" value="90">
-          </div>
+          <div class="spec-note" style="margin:14px 0 8px"><strong>Stroke entry / exit (Z while moving)</strong></div>
           <div class="pen-grid">
             <div class="pen-control">
-              <label for="plotDownSpeed">Plot XY — pen down</label>
-              <button id="plotDownMinus" title="Lower pen-down plotting speed by 5">-</button>
-              <input id="plotDownSpeed" type="number" min="1" max="100" step="1" value="15">
-              <button id="plotDownPlus" title="Raise pen-down plotting speed by 5">+</button>
-              <div class="control-hint" id="plotDownEstimate"></div>
+              <label for="gradualRampMm">Lower over first (mm)</label>
+              <span></span>
+              <input id="gradualRampMm" type="number" min="0" max="50" step="0.125" value="0">
+              <span></span>
+              <div class="control-hint">0 = hard lower at the start of each stroke</div>
             </div>
             <div class="pen-control">
-              <label for="plotUpSpeed">Plot XY — pen up</label>
-              <button id="plotUpMinus" title="Lower pen-up transit speed by 5">-</button>
-              <input id="plotUpSpeed" type="number" min="1" max="100" step="1" value="40">
-              <button id="plotUpPlus" title="Raise pen-up transit speed by 5">+</button>
-              <div class="control-hint" id="plotUpEstimate"></div>
+              <label for="gradualExitRampMm">Raise over last (mm)</label>
+              <span></span>
+              <input id="gradualExitRampMm" type="number" min="0" max="50" step="0.125" value="0">
+              <span></span>
+              <div class="control-hint">0 = hard raise at the end of each stroke</div>
             </div>
+            <div class="pen-control">
+              <label for="gradualTailMm">Raised tail (mm)</label>
+              <span></span>
+              <input id="gradualTailMm" type="number" min="0" max="25" step="0.0625" value="0">
+              <span></span>
+              <div class="control-hint">Fully up for the last part of the exit</div>
+            </div>
+            <div class="pen-control">
+              <label for="gradualSegmentMm">Z target spacing (mm)</label>
+              <span></span>
+              <input id="gradualSegmentMm" type="number" min="0.1" max="5" step="0.1" value="0.5">
+              <span></span>
+              <div class="control-hint">Distance between intermediate servo heights</div>
+            </div>
+            <div class="pen-control">
+              <label for="softOutMm">Experimental end soft lift (mm)</label>
+              <span></span>
+              <input id="softOutMm" type="number" min="0" max="50" step="0.1" value="0">
+              <span></span>
+              <div class="control-hint" id="softOutHint">Only when entry/exit ramps are 0. Try 1–3 mm.</div>
+            </div>
+          </div>
+
+          <div class="spec-note" style="margin:14px 0 8px"><strong>Endpoint timing</strong></div>
+          <div class="pen-grid">
             <div class="pen-control">
               <label for="penDelayDown">Pen-down delay (ms)</label>
               <button id="penDelayDownMinus" title="Start XY motion 5 ms earlier">-</button>
@@ -1226,14 +1439,56 @@
               <button id="penRateRaiseMinus" title="Lower pen raise rate by 5">-</button>
               <input id="penRateRaise" type="number" min="1" max="100" step="1" value="75">
               <button id="penRateRaisePlus" title="Raise pen raise rate by 5">+</button>
-              <div class="control-hint">Higher raises the pen faster</div>
+              <div class="control-hint">Higher raises the pen faster on normal lifts</div>
+            </div>
+          </div>
+          <div class="spec-note" id="penMotionNote" style="margin-top:10px">
+            Presets fill the stroke Z fields; edit any field for a custom setup. Saved values apply to
+            <strong>new</strong> jobs (queued jobs keep their snapshot). Gradual entry/exit needs
+            enough pen-down travel time — high plot XY speeds often leave endpoint dots.
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="section-head">Speeds</div>
+        <div class="section-body">
+          <div class="manual-speed-block">
+            <div class="control-row">
+              <label class="control-row-label" for="speed">Manual XY — arrows and blue-marker moves</label>
+              <output id="speedValue">90 mm/s</output>
+            </div>
+            <div class="manual-speed-wrap">
+              <input
+                id="speed"
+                class="manual-speed-input"
+                type="range"
+                min="20"
+                max="200"
+                step="5"
+                value="90"
+                aria-describedby="speedSafeHint"
+              >
+              <div class="manual-speed-cutoffs" aria-hidden="true">
+                <span class="manual-speed-cutoff danger" id="speedSafeCutoff">165 safe</span>
+              </div>
+            </div>
+            <div class="spec-note" id="speedSafeHint">Safe ≤ 165 mm/s (tested). Red zone is experimental — may grind on diagonals.</div>
+          </div>
+          <div class="pen-grid">
+            <div class="pen-control">
+              <label for="plotDownSpeed">Plot XY — pen down</label>
+              <button id="plotDownMinus" title="Lower pen-down plotting speed by 5">-</button>
+              <input id="plotDownSpeed" type="number" min="1" max="100" step="1" value="15">
+              <button id="plotDownPlus" title="Raise pen-down plotting speed by 5">+</button>
+              <div class="control-hint" id="plotDownEstimate"></div>
             </div>
             <div class="pen-control">
-              <label for="softOutMm">Experimental end soft lift (mm)</label>
-              <span></span>
-              <input id="softOutMm" type="number" min="0" max="50" step="0.1" value="0">
-              <span></span>
-              <div class="control-hint" id="softOutHint">0 = standard AxiDraw; try 1–3 mm to lift while the stroke is still moving</div>
+              <label for="plotUpSpeed">Plot XY — pen up</label>
+              <button id="plotUpMinus" title="Lower pen-up transit speed by 5">-</button>
+              <input id="plotUpSpeed" type="number" min="1" max="100" step="1" value="40">
+              <button id="plotUpPlus" title="Raise pen-up transit speed by 5">+</button>
+              <div class="control-hint" id="plotUpEstimate"></div>
             </div>
           </div>
           <div class="spec-note" id="speedSpec"></div>
@@ -1304,11 +1559,15 @@
                 <input id="dipInterval" type="number" min="0.1" max="86400" step="0.1" value="60">
                 s
               </label>
+              <label class="mono" style="display:flex;align-items:center;gap:6px" title="Cut long continuous pen-down paths so dips can land near the interval. Use for masking fluid / fills where stroke continuity does not matter.">
+                <input id="breakLongStrokes" type="checkbox">
+                Break long strokes for dips
+              </label>
               <button id="wellSaveAutoDip">Save</button>
               <button id="wellDipNow">Dip Now</button>
             </div>
             <div class="spec-note" id="autoDipStatus">Auto Dip is off.</div>
-            <div class="spec-note">Load &amp; Queue uses these automatic ink-dipping settings. Save changes before upload; API jobs use the saved default unless they supply auto_dip.</div>
+            <div class="spec-note">Load &amp; Queue uses these automatic ink-dipping settings. Save changes before upload; API jobs use the saved default unless they supply auto_dip. By default dips only fall between original strokes; enable <strong>Break long strokes for dips</strong> to cut long paths so short intervals (e.g. 2s) can actually fire.</div>
           </div>
           <div class="spec-note" id="wellStatus">Not configured.</div>
         </div>
@@ -1386,7 +1645,6 @@
                 <div class="axis-x"></div>
                 <div class="axis-y"></div>
                 <div class="pcb-marker"></div>
-                <div class="calibration-marker" title="Calibration point: top-left, nearest PCB">C</div>
                 <div class="sheet-marker" id="sheetMarker"></div>
                 <div class="plot-preview" id="plotPreview"></div>
                 <div class="home-marker" id="homeMarker" title="User-defined home">+</div>
@@ -1478,6 +1736,46 @@
   <div class="status-modal" id="statusModal" role="status" aria-live="polite" aria-atomic="true">
     <div id="statusModalText"></div>
     <button class="status-modal-close" id="statusModalClose" type="button" title="Dismiss">&times;</button>
+  </div>
+
+  <div class="dialog-modal-backdrop" id="calibrateDialog" role="dialog" aria-modal="true" aria-labelledby="calibrateDialogTitle" hidden>
+    <div class="dialog-modal">
+      <h2 id="calibrateDialogTitle">Calibrate bed top-left</h2>
+      <p>
+        Motors will turn <strong>off</strong> so you can move the head by hand.
+        Park it on the physical top-left corner of the bed (nearest the PCB), then confirm.
+      </p>
+      <ol>
+        <li>Motors off — free-move the carriage.</li>
+        <li>Align the head to the bed top-left / PCB corner.</li>
+        <li>Click <strong>Set as top-left</strong> — motors turn on and that point becomes bed (0,&nbsp;<span id="calibrateDialogHeight">914.4</span>&nbsp;mm).</li>
+      </ol>
+      <p class="spec-note" id="calibrateDialogHint">Cancel re-enables motors without calibrating. If you moved the head by hand, run Calibrate again before absolute moves.</p>
+      <div class="dialog-actions">
+        <button type="button" id="calibrateDialogCancel">Cancel</button>
+        <button type="button" id="calibrateDialogConfirm" class="calibrate primary">Set as top-left</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="dialog-modal-backdrop" id="penSetupDialog" role="dialog" aria-modal="true" aria-labelledby="penSetupDialogTitle" hidden>
+    <div class="dialog-modal" style="max-width: 520px">
+      <h2 id="penSetupDialogTitle">Calibrate pen</h2>
+      <p id="penSetupStepLabel" style="font-weight:600;letter-spacing:0.04em;text-transform:uppercase;font-size:12px;color:var(--muted)">Step 1 of 5</p>
+      <p id="penSetupBody"></p>
+      <div class="toolbar" id="penSetupJog" style="margin:10px 0;display:none">
+        <button type="button" id="penSetupZUp" title="Raise Z">Z ↑</button>
+        <button type="button" id="penSetupZDown" title="Lower Z">Z ↓</button>
+        <span class="spec-note" style="margin:0">Live Z: <strong id="penSetupLiveHeight">—</strong>/100</span>
+      </div>
+      <p class="spec-note" id="penSetupHint"></p>
+      <p class="spec-note" id="penSetupEval" style="display:none"></p>
+      <div class="dialog-actions">
+        <button type="button" id="penSetupCancel">Cancel</button>
+        <button type="button" id="penSetupBack">Back</button>
+        <button type="button" id="penSetupPrimary" class="calibrate primary">Continue</button>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -1771,7 +2069,7 @@
         if (!positionKnown && ["motors_disabled", "server_restarted_during_plot", "plot_position_unverified"].includes(reason)) {
           setMessage(
             `The @ cursor and Home are hidden because ${positionReasonLabel(reason)}. `
-            + "Enable the motors, move to the physical bed top-left, then press Set Bed Top Left.",
+            + "Use Calibrate bed… (motors off, free-move to top-left, then confirm).",
             { modal: true, kind: "error", sticky: true }
           );
         }
@@ -1782,7 +2080,7 @@
       if (previous.motorsEnabled !== false && motorsEnabled === false) {
         setMessage(
           "Motors are OFF. The head can now move independently of the controller, so the @ cursor and Home "
-          + "have been cleared. Turn the motors on and Set Bed Top Left before using absolute movement.",
+          + "have been cleared. Use Calibrate bed… before absolute movement.",
           { modal: true, kind: "error", sticky: true }
         );
         return;
@@ -1834,11 +2132,16 @@
     }
 
     function penSettingsPayload() {
+      const ramp = clamp(inputNumber("gradualRampMm", 0), 0, 50);
       return {
         pen_pos_up: clamp(inputNumber("penUpValue", 65), 0, 100),
         pen_pos_down: clamp(inputNumber("penDownValue", 35), 0, 100),
         pause_clearance_pos: clamp(inputNumber("pauseClearanceValue", 100), 0, 100),
         pen_profile_id: $("penProfile").value || "standard",
+        gradual_ramp_mm: ramp,
+        gradual_exit_ramp_mm: clamp(inputNumber("gradualExitRampMm", 0), 0, 50),
+        gradual_tail_mm: clamp(inputNumber("gradualTailMm", 0), 0, 25),
+        gradual_segment_mm: clamp(inputNumber("gradualSegmentMm", 0.5), 0.1, 5),
       };
     }
 
@@ -1847,21 +2150,73 @@
       return profiles.find((profile) => profile.id === $("penProfile").value) || null;
     }
 
+    function readGradualFields() {
+      return {
+        gradual_ramp_mm: Number($("gradualRampMm").value || 0),
+        gradual_exit_ramp_mm: Number($("gradualExitRampMm").value || 0),
+        gradual_tail_mm: Number($("gradualTailMm").value || 0),
+        gradual_segment_mm: Number($("gradualSegmentMm").value || 0.5),
+      };
+    }
+
+    function writeGradualFields(motion, { softOutMm = null } = {}) {
+      $("gradualRampMm").value = String(Number(motion.gradual_ramp_mm || 0));
+      $("gradualExitRampMm").value = String(Number(motion.gradual_exit_ramp_mm || 0));
+      $("gradualTailMm").value = String(Number(motion.gradual_tail_mm || 0));
+      $("gradualSegmentMm").value = String(Number(motion.gradual_segment_mm || 0.5));
+      if (softOutMm != null) $("softOutMm").value = String(softOutMm);
+    }
+
+    function motionMatchesProfile(profile, motion) {
+      if (!profile) return false;
+      const keys = ["gradual_ramp_mm", "gradual_exit_ramp_mm", "gradual_tail_mm", "gradual_segment_mm"];
+      return keys.every((key) => Math.abs(Number(motion[key] || 0) - Number(profile[key] || 0)) < 1e-6);
+    }
+
+    function syncProfileSelectToFields() {
+      const profiles = (state.config && state.config.pen_profiles) || [];
+      const motion = readGradualFields();
+      const match = profiles.find((profile) => profile.id !== "custom" && motionMatchesProfile(profile, motion));
+      const select = $("penProfile");
+      if (match) {
+        select.value = match.id;
+      } else if (profiles.some((profile) => profile.id === "custom")) {
+        select.value = "custom";
+      }
+      renderPenProfile();
+    }
+
+    function applyProfileToFields(profile, { forceSoftOut = true } = {}) {
+      if (!profile) return;
+      writeGradualFields(profile);
+      if (forceSoftOut && Number(profile.gradual_ramp_mm || 0) > 0) {
+        $("softOutMm").value = "0";
+      }
+      renderPenProfile();
+    }
+
     function renderPenProfile() {
       const profile = selectedPenProfile();
       const hint = $("penProfileHint");
-      if (!profile) {
-        hint.textContent = "Standard AxiDraw pen lowering and raising.";
-        return;
-      }
-      const ramp = Number(profile.gradual_ramp_mm || 0);
-      const exitRamp = Number(profile.gradual_exit_ramp_mm || ramp);
+      const motion = readGradualFields();
+      const ramp = Number(motion.gradual_ramp_mm || 0);
+      const exitRamp = Number(motion.gradual_exit_ramp_mm || 0);
       $("softOutMm").disabled = ramp > 0;
       $("softOutHint").textContent = ramp > 0
-        ? "Disabled because the selected pen profile controls the complete entry and exit."
-        : "0 = standard AxiDraw; try 1–3 mm to lift while the stroke is still moving";
+        ? "Disabled while entry/exit ramps are set — those control the full stroke Z motion."
+        : "Only when entry/exit ramps are 0. Try 1–3 mm to lift while the stroke is still moving.";
+      if (!profile) {
+        hint.textContent = "Pick a preset to fill the stroke Z distances, or edit the fields for a custom profile.";
+        return;
+      }
+      if (profile.id === "custom" || !motionMatchesProfile(profile, motion)) {
+        hint.textContent = ramp > 0
+          ? `Custom stroke Z: lower over ${ramp} mm, raise over ${exitRamp} mm. Saved values apply to new jobs.`
+          : `${profile.description} Edit the fields below, or choose a preset.`;
+        return;
+      }
       hint.textContent = ramp > 0
-        ? `${profile.description} Linear entry: ${ramp} mm; exit: ${exitRamp} mm; only new or refreshed jobs use it.`
+        ? `${profile.description} Entry ${ramp} mm · exit ${exitRamp} mm. Only new jobs pick this up.`
         : profile.description;
     }
 
@@ -1873,6 +2228,21 @@
       )).join("") || '<option value="standard">Standard</option>';
       select.value = config.pen_profile_id || "standard";
       if (!select.value) select.value = "standard";
+      writeGradualFields({
+        gradual_ramp_mm: config.gradual_ramp_mm,
+        gradual_exit_ramp_mm: config.gradual_exit_ramp_mm,
+        gradual_tail_mm: config.gradual_tail_mm,
+        gradual_segment_mm: config.gradual_segment_mm != null ? config.gradual_segment_mm : 0.5,
+      });
+      // If saved ramps don't match the stored profile id, show Custom.
+      syncProfileSelectToFields();
+      if (config.pen_profile_id && Array.from(select.options).some((opt) => opt.value === config.pen_profile_id)) {
+        // Prefer the saved id when fields already match it.
+        const saved = profiles.find((profile) => profile.id === config.pen_profile_id);
+        if (saved && motionMatchesProfile(saved, readGradualFields())) {
+          select.value = saved.id;
+        }
+      }
       renderPenProfile();
     }
 
@@ -1880,22 +2250,26 @@
       return clamp(Number(($("dipInterval") && $("dipInterval").value) || 60), 0.1, 86400);
     }
 
+    function breakLongStrokesEnabled() {
+      return Boolean($("breakLongStrokes") && $("breakLongStrokes").checked);
+    }
+
     function pausedAutoDipJob() {
       return state.pausedJob && state.pausedJob.auto_dip_enabled ? state.pausedJob : null;
     }
 
     function plotSettingsPayload() {
-      const profile = selectedPenProfile();
-      const profileHasGradualMotion = Number((profile && profile.gradual_ramp_mm) || 0) > 0;
+      const gradualRamp = clamp(inputNumber("gradualRampMm", 0), 0, 50);
       return {
         speed_pendown: clamp(inputNumber("plotDownSpeed", 15), 1, 100),
         speed_penup: clamp(inputNumber("plotUpSpeed", 40), 1, 100),
         pen_delay_down: clamp(inputNumber("penDelayDown", 0), -500, 500),
         pen_delay_up: clamp(inputNumber("penDelayUp", 0), -500, 500),
         pen_rate_raise: clamp(inputNumber("penRateRaise", 75), 1, 100),
-        soft_out_mm: profileHasGradualMotion ? 0 : clamp(inputNumber("softOutMm", 0), 0, 50),
+        soft_out_mm: gradualRamp > 0 ? 0 : clamp(inputNumber("softOutMm", 0), 0, 50),
         auto_dip_enabled: autoDipRequestedForJob(),
         dip_interval_s: autoDipIntervalValue(),
+        break_long_strokes: breakLongStrokesEnabled(),
       };
     }
 
@@ -1976,16 +2350,22 @@
       const wellOn = Boolean($("wellEnabled") && $("wellEnabled").checked);
       const job = pausedAutoDipJob();
       const ready = inkWellReadyForAutoDip();
+      const breakStrokes = breakLongStrokesEnabled();
       let text = enabled && wellOn
         ? `Auto Dip default on: new jobs will dip before plotting, then re-dip after about ${interval}s of pen-down XY travel.`
         : "Auto Dip default off: new jobs will not dip before or during plotting.";
+      if (enabled && wellOn && breakStrokes) {
+        text += " Long strokes may be cut so dips can hit that interval.";
+      } else if (enabled && wellOn && !breakStrokes) {
+        text += " Stroke protect is on: dips only between original strokes (a long first stroke can exceed the interval).";
+      }
       if (enabled && !wellOn) {
         text = "Auto Dip is checked, but Ink Well is OFF: new jobs will not dip before or during plotting.";
       } else if (enabled && !ready) {
         text += " Ink well is not ready: run/confirm the test and mark it installed after setting the centre.";
       }
       if (job) {
-        text += ` Paused job ${job.id} was prepared with ${Number(job.dip_interval_s || interval).toFixed(1).replace(/\.0$/, "")}s between dips; Save updates the displayed job value and default, but already prepared checkpoints stay as-is.`;
+        text += ` Paused job ${job.id} currently targets ${Number(job.dip_interval_s || interval).toFixed(1).replace(/\.0$/, "")}s between dips; Save rebuilds remaining auto-dip checkpoints from the current pause and updates the default.`;
       } else {
         text += " Save updates the default for future jobs.";
       }
@@ -2062,6 +2442,7 @@
       return Object.assign({
         max_xy_speed_mm_s: 280,
         safe_manual_max_xy_speed_mm_s: 200,
+        safe_manual_recommended_xy_speed_mm_s: 165,
         native_xy_resolution_steps_per_inch: 2032,
         native_xy_resolution_steps_per_mm: 80,
         min_motion_resolution_mm: 0.0125,
@@ -2069,6 +2450,70 @@
         low_speed_reproducibility_xy_mm: 0.1,
         vertical_pen_travel_mm: 10,
       }, state.config && state.config.motion_spec || {});
+    }
+
+    function manualSpeedLimits() {
+      const spec = motionSpec();
+      const min = 20;
+      const max = Number(spec.safe_manual_max_xy_speed_mm_s || 200);
+      const safe = Number(spec.safe_manual_recommended_xy_speed_mm_s || 165);
+      return {
+        min,
+        max,
+        safe: clamp(safe, min, max),
+      };
+    }
+
+    function updateManualSpeedUi({ warnOnCross = false } = {}) {
+      const input = $("speed");
+      const valueOut = $("speedValue");
+      const hint = $("speedSafeHint");
+      const cutoff = $("speedSafeCutoff");
+      if (!input || !valueOut) return;
+      const { min, max, safe } = manualSpeedLimits();
+      input.min = String(min);
+      input.max = String(max);
+      const previous = Number(state.lastManualSpeedMmS);
+      const speed = clamp(Number(input.value || 90), min, max);
+      input.value = String(speed);
+      const overSafe = speed > safe;
+      const safePct = ((safe - min) / (max - min)) * 100;
+      // Desaturated green through the tested-safe zone; spot red after the cut-off.
+      input.style.background = [
+        "linear-gradient(to right,",
+        `#5c6b54 0%,`,
+        `#5c6b54 ${safePct}%,`,
+        `#b34a3c ${safePct}%,`,
+        `#b34a3c 100%)`,
+      ].join(" ");
+      input.classList.toggle("over-safe", overSafe);
+      valueOut.textContent = overSafe
+        ? `${speed} mm/s · above safe`
+        : `${speed} mm/s`;
+      valueOut.classList.toggle("warn", overSafe);
+      if (cutoff) {
+        cutoff.style.left = `${safePct}%`;
+        cutoff.textContent = `${safe} safe`;
+      }
+      if (hint) {
+        hint.textContent = overSafe
+          ? `⚠ ${speed} mm/s is above the tested safe limit of ${safe} mm/s. Red zone is experimental — diagonals may grind.`
+          : `Safe ≤ ${safe} mm/s (tested). Slider goes to ${max} mm/s; red zone after ${safe} is experimental.`;
+        hint.classList.toggle("warn", overSafe);
+      }
+      if (
+        warnOnCross
+        && Number.isFinite(previous)
+        && previous <= safe
+        && overSafe
+      ) {
+        setMessage(
+          `Manual XY speed ${speed} mm/s is above the tested safe limit of ${safe} mm/s. `
+          + "Expect possible grind on diagonals — lower the slider if the head complains.",
+          { kind: "error", modal: true, durationMs: 7000 }
+        );
+      }
+      state.lastManualSpeedMmS = speed;
     }
 
     function estimateXySpeed(percent) {
@@ -2087,15 +2532,14 @@
     function renderSpeedEstimates() {
       const payload = plotSettingsPayload();
       const spec = motionSpec();
-      const manualMax = Number(spec.safe_manual_max_xy_speed_mm_s || 200);
-      $("speed").max = String(manualMax);
-      const manualSpeed = clamp(Number($("speed").value || 90), 20, manualMax);
-      $("speed").value = String(manualSpeed);
-      $("speedValue").textContent = `${manualSpeed} mm/s`;
+      updateManualSpeedUi({ warnOnCross: false });
       $("plotDownEstimate").textContent = `${payload.speed_pendown}% ~= ${estimateXySpeed(payload.speed_pendown).toFixed(1)} mm/s`;
       $("plotUpEstimate").textContent = `${payload.speed_penup}% ~= ${estimateXySpeed(payload.speed_penup).toFixed(1)} mm/s`;
+      const safe = Number(spec.safe_manual_recommended_xy_speed_mm_s || 165);
+      const manualMax = Number(spec.safe_manual_max_xy_speed_mm_s || 200);
       $("speedSpec").textContent = [
         "Manual XY applies immediately to jogging and marker dragging; plot XY applies to uploaded SVG jobs",
+        `manual safe ≤ ${safe} mm/s (tested), max ${manualMax} mm/s`,
         `100% theoretical max ${Number(spec.max_xy_speed_mm_s).toFixed(0)} mm/s`,
         `native ${Number(spec.native_xy_resolution_steps_per_inch).toFixed(0)} steps/in (${Number(spec.native_xy_resolution_steps_per_mm).toFixed(0)} steps/mm)`,
         `minimum ${Number(spec.min_motion_resolution_mm).toFixed(4)} mm`,
@@ -2121,6 +2565,7 @@
       storageSet("plotSoftOutMm", String(payload.soft_out_mm));
       storageSet("autoDipEnabled", payload.auto_dip_enabled ? "true" : "false");
       storageSet("autoDipIntervalS", String(payload.dip_interval_s));
+      storageSet("breakLongStrokes", payload.break_long_strokes ? "true" : "false");
       if (state.config) {
         state.config.speed_pendown = payload.speed_pendown;
         state.config.speed_penup = payload.speed_penup;
@@ -2130,6 +2575,7 @@
         state.config.soft_out_mm = payload.soft_out_mm;
         state.config.auto_dip_enabled = payload.auto_dip_enabled;
         state.config.dip_interval_s = payload.dip_interval_s;
+        state.config.break_long_strokes = Boolean(payload.break_long_strokes);
       }
       renderSpeedEstimates();
       setMessage(`Plot speed: down=${formatXySpeed(payload.speed_pendown)}, up=${formatXySpeed(payload.speed_penup)}; pen delays down=${payload.pen_delay_down} ms, up=${payload.pen_delay_up} ms; raise=${payload.pen_rate_raise}%; soft lift=${payload.soft_out_mm} mm`);
@@ -2177,13 +2623,19 @@
       $("penUpValue").value = String(payload.pen_pos_up);
       $("penDownValue").value = String(payload.pen_pos_down);
       $("pauseClearanceValue").value = String(payload.pause_clearance_pos);
+      writeGradualFields(payload);
       await post("/plotter/pen_settings", payload);
       if (state.config) {
         state.config.pen_pos_up = payload.pen_pos_up;
         state.config.pen_pos_down = payload.pen_pos_down;
         state.config.pause_clearance_pos = payload.pause_clearance_pos;
         state.config.pen_profile_id = payload.pen_profile_id;
+        state.config.gradual_ramp_mm = payload.gradual_ramp_mm;
+        state.config.gradual_exit_ramp_mm = payload.gradual_exit_ramp_mm;
+        state.config.gradual_tail_mm = payload.gradual_tail_mm;
+        state.config.gradual_segment_mm = payload.gradual_segment_mm;
       }
+      renderPenProfile();
       renderServerInfo();
     }
 
@@ -2243,9 +2695,13 @@
           $("penDelayUp").value = storedPenDelayUp != null ? storedPenDelayUp : (config.pen_delay_up != null ? config.pen_delay_up : $("penDelayUp").value);
           $("penRateRaise").value = storedPenRateRaise != null ? storedPenRateRaise : (config.pen_rate_raise != null ? config.pen_rate_raise : $("penRateRaise").value);
           $("softOutMm").value = storedSoftOutMm != null ? storedSoftOutMm : (config.soft_out_mm != null ? config.soft_out_mm : $("softOutMm").value);
+          renderPenProfile();
           $("speed").value = storageGet("manualMoveSpeed") || $("speed").value;
           $("autoDip").checked = Boolean(config.auto_dip_enabled);
           $("dipInterval").value = config.dip_interval_s != null ? config.dip_interval_s : $("dipInterval").value;
+          if ($("breakLongStrokes")) {
+            $("breakLongStrokes").checked = Boolean(config.break_long_strokes);
+          }
           const rotationSupported = config.job_rotation_supported === true;
           $("plotRotation").disabled = !rotationSupported;
           $("rotationStatus").textContent = rotationSupported
@@ -2278,6 +2734,13 @@
       const storedAutoDipInterval = storageGet("autoDipIntervalS", null);
       $("autoDip").checked = Boolean(state.config && state.config.auto_dip_enabled != null ? state.config.auto_dip_enabled : (storageGet("autoDipEnabled") === "true"));
       $("dipInterval").value = state.config && state.config.dip_interval_s != null ? state.config.dip_interval_s : (storedAutoDipInterval != null ? storedAutoDipInterval : $("dipInterval").value);
+      if ($("breakLongStrokes")) {
+        $("breakLongStrokes").checked = Boolean(
+          state.config && state.config.break_long_strokes != null
+            ? state.config.break_long_strokes
+            : (storageGet("breakLongStrokes") === "true")
+        );
+      }
       renderSpeedEstimates();
       applyInkWell(state.config && state.config.ink_well || state.inkWell || {});
       applyPaper(state.config && state.config.paper || state.paper || {});
@@ -2292,7 +2755,9 @@
       const text = response.text;
       const data = text ? JSON.parse(text) : {};
       if (!response.ok) throw new Error(formatApiError(data, text));
-      state.previewJobId = data.job_id || null;
+      // Only pin the bed preview when a response names a job; never clear
+      // the selection on unrelated GETs like /jobs or /plotter/state.
+      if (data.job_id) state.previewJobId = data.job_id;
       return data;
     }
 
@@ -2311,6 +2776,7 @@
       const pen = penSettingsPayload();
       storageSet("autoDipEnabled", $("autoDip").checked ? "true" : "false");
       storageSet("autoDipIntervalS", String(autoDipIntervalValue()));
+      storageSet("breakLongStrokes", breakLongStrokesEnabled() ? "true" : "false");
       const form = new FormData();
       files.forEach((file) => form.append("files", file));
       if ($("layerNames").value.trim()) form.append("layer_names", $("layerNames").value.trim());
@@ -2319,7 +2785,10 @@
       Object.entries(Object.assign({}, plot, pen)).forEach(([key, value]) => form.append(key, String(value)));
       const autoDipEnabled = autoDipRequestedForJob();
       form.append("auto_dip", autoDipEnabled ? "true" : "false");
-      if (autoDipEnabled) form.append("dip_interval_s", String(autoDipIntervalValue()));
+      if (autoDipEnabled) {
+        form.append("dip_interval_s", String(autoDipIntervalValue()));
+        form.append("break_long_strokes", breakLongStrokesEnabled() ? "true" : "false");
+      }
 
       const response = await requestText("/plot/layers", {
         method: "POST",
@@ -2329,6 +2798,7 @@
       const text = response.text;
       const data = text ? JSON.parse(text) : {};
       if (!response.ok) throw new Error(formatApiError(data, text));
+      if (data.job_id) state.previewJobId = data.job_id;
       const estimates = data.dip_estimates || [];
       const estimateText = estimates.length
         ? ` Estimated dips: ${estimates.reduce((sum, item) => sum + Number(item.estimated_dip_count_per_layer || 0), 0)}; longest stroke ${Math.max(...estimates.map((item) => Number(item.longest_stroke_time_s || 0))).toFixed(1)}s.`
@@ -2342,7 +2812,15 @@
       renderAutoDipStatus();
       await refresh();
       const rotationText = rotationDegrees ? ` Rotated ${rotationDegrees}° clockwise.` : "";
-      return `Job ${data.job_id} loaded and queued.${rotationText}${estimateText} Press Play when the carriage, paper, and pen are ready.`;
+      let offBedText = "";
+      const home = state.lastHardware && state.lastHardware.home_position;
+      const overlay = applyPlotPreviewOverlay(home);
+      if (overlay && overlay.offBed) {
+        offBedText = overlay.fullyOffBed
+          ? " Preview is off the bed — Home (plot origin) is outside the drawing area; move Home so content draws right and down onto the bed."
+          : " Preview extends past the bed edge (showing the on-bed part). Home is the plot’s top-left; content draws right and down — move Home or enable Paper if you want a different anchor.";
+      }
+      return `Job ${data.job_id} loaded and queued.${rotationText}${estimateText}${offBedText} Press Play when the carriage, paper, and pen are ready.`;
     }
 
     function renderSelectedFiles() {
@@ -2374,14 +2852,31 @@
         });
     }
 
+    function formatHomeResultNote(home) {
+      if (!home || !home.attempted) return "";
+      if (home.ok) return " Carriage returned home.";
+      const detail = typeof home.error === "string"
+        ? home.error
+        : (home.error && home.error.message) || "home move failed";
+      return ` Home failed: ${detail}`;
+    }
+
     async function deleteJob(jobId, button) {
       if (!jobId) return;
-      if (!window.confirm(`Delete job ${jobId} from the list? Plot files will be kept.`)) return;
+      const job = state.jobs.find((item) => item.id === jobId);
+      const isPaused = job && job.status === "paused";
+      const confirmText = isPaused
+        ? `Delete paused job ${jobId}?\n\nPlot files will be kept and the carriage will return Home.`
+        : `Delete job ${jobId} from the list? Plot files will be kept.`;
+      if (!window.confirm(confirmText)) return;
       button.disabled = true;
-      setMessage(`Deleting job ${jobId}…`, { modal: true, kind: "busy", sticky: true });
+      setMessage(
+        isPaused ? `Deleting ${jobId} and returning home…` : `Deleting job ${jobId}…`,
+        { modal: true, kind: "busy", sticky: true }
+      );
       try {
-        await post(`/jobs/${encodeURIComponent(jobId)}/delete`, { keep_files: true });
-        setMessage(`Deleted job ${jobId}.`, { modal: true });
+        const result = await post(`/jobs/${encodeURIComponent(jobId)}/delete`, { keep_files: true });
+        setMessage(`Deleted job ${jobId}.${formatHomeResultNote(result.home)}`, { modal: true });
         await refresh();
       } catch (error) {
         button.disabled = false;
@@ -2398,20 +2893,24 @@
       const confirmed = window.confirm(
         `Restart job ${jobId} from Layer 1?\n\n`
         + "This creates a new queued copy using the current Paper and Speeds settings. "
-        + "Before pressing Play on the new job, return the carriage Home and check the pen and paper."
+        + (replacePaused
+          ? "The paused job is removed and the carriage returns Home automatically. Check the pen and paper before pressing Play."
+          : "Before pressing Play on the new job, return the carriage Home and check the pen and paper.")
         + rotationMessage
       );
       if (!confirmed) return;
       await withButtonFeedback(button, "Restarting…", async () => {
         const payload = rotationDegrees == null ? {} : { rotation_degrees: rotationDegrees };
         const result = await post(`/jobs/${encodeURIComponent(jobId)}/rerun`, payload);
+        let homeNote = "";
         if (replacePaused) {
-          await post(`/jobs/${encodeURIComponent(jobId)}/delete`, { keep_files: true });
+          const deleted = await post(`/jobs/${encodeURIComponent(jobId)}/delete`, { keep_files: true });
+          homeNote = formatHomeResultNote(deleted.home);
         }
         const resultRotation = Number(result.rotation_degrees || 0);
         const resultRotationMessage = resultRotation ? ` at ${resultRotation}° clockwise` : "";
         setMessage(
-          `Reloaded ${jobId} as ${result.job_id}${resultRotationMessage}. Return Home, check the setup, then press Play.`,
+          `Reloaded ${jobId} as ${result.job_id}${resultRotationMessage}.${homeNote || " Check setup, then press Play."}`,
           { modal: true }
         );
         await refresh();
@@ -2440,6 +2939,19 @@
       await withButtonFeedback(button, "Cancelling…", async () => {
         await post(`/jobs/${encodeURIComponent(jobId)}/cancel`, {});
         setMessage(`Cancelled ${jobId}.`, { modal: true });
+        await refresh();
+      });
+    }
+
+    async function cancelPausedJob(jobId, button) {
+      if (!jobId) return;
+      if (!window.confirm(
+        `Cancel paused job ${jobId}?\n\n`
+        + "This stops the job and returns the carriage Home. Progress will not be resumed."
+      )) return;
+      await withButtonFeedback(button, "Cancelling…", async () => {
+        const result = await post(`/jobs/${encodeURIComponent(jobId)}/cancel`, {});
+        setMessage(`Cancelled ${jobId}.${formatHomeResultNote(result.home)}`, { modal: true });
         await refresh();
       });
     }
@@ -2491,7 +3003,15 @@
         ["XY max", `${Number(motionSpec().max_xy_speed_mm_s || 280).toFixed(0)} mm/s theoretical`],
         ["XY tolerance", `resolution ${Number(motionSpec().min_motion_resolution_mm || 0.0125).toFixed(4)} mm / precision ${Number(motionSpec().mechanical_precision_xy_mm || 0.1).toFixed(1)} mm`],
         ["Default pen", `down ${config.pen_pos_down != null ? config.pen_pos_down : "-"} / up ${config.pen_pos_up != null ? config.pen_pos_up : "-"} / pause ${config.pause_clearance_pos != null ? config.pause_clearance_pos : "-"}`],
-        ["Pen profile", (config.pen_profiles || []).find((profile) => profile.id === config.pen_profile_id)?.name || "Standard"],
+        [
+          "Pen profile",
+          (() => {
+            const name = (config.pen_profiles || []).find((profile) => profile.id === config.pen_profile_id)?.name || "Standard";
+            const ramp = Number(config.gradual_ramp_mm || 0);
+            const exitRamp = Number(config.gradual_exit_ramp_mm || 0);
+            return ramp > 0 ? `${name} · in ${ramp} mm / out ${exitRamp} mm` : name;
+          })(),
+        ],
         ["Server", config.server || "-"],
       ];
       $("serverInfo").innerHTML = rows.map(([label, value]) => (
@@ -2566,7 +3086,10 @@
       const target = job.dip_interval_s != null
         ? ` · interval ${Number(job.dip_interval_s).toFixed(1).replace(/\.0$/, "")}s`
         : "";
-      return `<div class="job-timing">Auto-dip schedule: ${escapeHtml(schedule.checkpoint_count)} checkpoints${escapeHtml(first)}${escapeHtml(speed)}${escapeHtml(overhead)}${escapeHtml(target)}</div>`;
+      const breakMode = schedule.break_long_strokes
+        ? ` · long strokes cut${schedule.split_stroke_count ? ` (+${schedule.split_stroke_count})` : ""}`
+        : "";
+      return `<div class="job-timing">Auto-dip schedule: ${escapeHtml(schedule.checkpoint_count)} checkpoints${escapeHtml(first)}${escapeHtml(speed)}${escapeHtml(overhead)}${escapeHtml(target)}${escapeHtml(breakMode)}</div>`;
     }
 
     function formatJobElapsed(seconds) {
@@ -2617,9 +3140,9 @@
         ? job.plot_origin.paper_top_right
           ? `Paper top-right ${Number(job.plot_origin.paper_top_right.x_mm).toFixed(1)}, ${Number(job.plot_origin.paper_top_right.y_mm).toFixed(1)} mm`
           : `Origin ${Number(job.plot_origin.x_mm).toFixed(1)}, ${Number(job.plot_origin.y_mm).toFixed(1)} mm`
-        : "Home as top-right";
+        : "Home as top-left (plot origin)";
       const autoDip = job.auto_dip_enabled
-        ? `Every ${Number(job.dip_interval_s).toFixed(1).replace(/\.0$/, "")}s pen-down · ${job.dip_count || 0} completed`
+        ? `Every ${Number(job.dip_interval_s).toFixed(1).replace(/\.0$/, "")}s pen-down · ${job.dip_count || 0} completed${job.break_long_strokes ? " · long strokes cut" : " · stroke protect"}`
         : "Off";
       const rotation = Number(job.rotation_degrees || 0);
       const rotationText = rotation ? `${rotation}° clockwise` : "None";
@@ -2716,9 +3239,10 @@
         ? `<div class="job-controls">
              <div class="toolbar">
                <button class="primary" data-resume-paused-job-id="${escapeHtml(job.id)}" title="Continue this job with the current pen and speed settings">&#9654; Continue</button>
-               <button data-restart-job-id="${escapeHtml(job.id)}" data-replace-paused="true" title="Replace this paused job with a new copy from Layer 1 using current settings">&#8635; Restart from beginning</button>
+               <button data-restart-job-id="${escapeHtml(job.id)}" data-replace-paused="true" title="Replace this paused job with a new copy from Layer 1; carriage returns Home">&#8635; Restart from beginning</button>
+               <button class="danger" data-cancel-paused-job-id="${escapeHtml(job.id)}" title="Cancel this paused job and return the carriage Home">Cancel</button>
              </div>
-             <div class="job-timing">Continue preserves progress. Restart replaces this paused job with a new queued copy.</div>
+             <div class="job-timing">Continue preserves progress. Restart replaces this paused job and homes the carriage. Cancel stops the job and homes.</div>
            </div>`
         : "";
       return `
@@ -2792,14 +3316,27 @@
     async function saveAutoDipSettings() {
       const enabled = Boolean($("autoDip") && $("autoDip").checked);
       const interval = autoDipIntervalValue();
-      const plotResult = await post("/plotter/plot_settings", { auto_dip_enabled: enabled, dip_interval_s: interval });
+      const breakStrokes = breakLongStrokesEnabled();
+      const plotResult = await post("/plotter/plot_settings", {
+        auto_dip_enabled: enabled,
+        dip_interval_s: interval,
+        break_long_strokes: breakStrokes,
+      });
+      storageSet("autoDipEnabled", enabled ? "true" : "false");
+      storageSet("autoDipIntervalS", String(interval));
+      storageSet("breakLongStrokes", breakStrokes ? "true" : "false");
       if (state.config) {
         state.config.auto_dip_enabled = plotResult.plot_settings.auto_dip_enabled;
         state.config.dip_interval_s = plotResult.plot_settings.dip_interval_s;
+        state.config.break_long_strokes = Boolean(plotResult.plot_settings.break_long_strokes);
       }
       const job = pausedAutoDipJob();
       if (!job) return { plotResult };
-      const jobResult = await post(`/jobs/${job.id}/dip_interval`, { dip_interval_s: interval });
+      // Rebuild remaining checkpoints on the paused/dip-failed job so the new interval takes effect.
+      const jobResult = await post(`/jobs/${job.id}/dip_interval`, {
+        dip_interval_s: interval,
+        break_long_strokes: breakStrokes,
+      });
       return { plotResult, jobResult };
     }
 
@@ -2852,8 +3389,22 @@
       const prompt = state.lastState && state.lastState.server && state.lastState.server.operator_prompt || {};
       const continueButton = $("operatorContinue");
       const pauseButton = $("pauseActive");
-      continueButton.textContent = prompt.active && prompt.action === "start" ? "Start" : "Continue";
-      continueButton.disabled = !prompt.active && !state.pausedJob;
+      if (state.pausedJob) {
+        const name = state.pausedJob.current_layer_name || state.pausedJob.id;
+        continueButton.textContent = `Resume (${name})`;
+        continueButton.title = `Resume paused job ${state.pausedJob.id}`;
+        continueButton.disabled = false;
+      } else if (prompt.active) {
+        const job = (state.jobs || []).find((j) => j.id === prompt.job_id);
+        const name = job ? (job.current_layer_name || job.id) : (prompt.job_id || "");
+        continueButton.textContent = prompt.action === "start" ? `Start (${name})` : `Continue (${name})`;
+        continueButton.title = `Start or continue job ${prompt.job_id || ""}`;
+        continueButton.disabled = false;
+      } else {
+        continueButton.textContent = "Continue";
+        continueButton.title = "Start or continue the current job (Space)";
+        continueButton.disabled = true;
+      }
       pauseButton.disabled = !state.activeJob;
     }
 
@@ -2923,11 +3474,11 @@
         && (positionSource === "software" || Boolean(home))
         && (!state.positionCalibrationEnabled || state.positionBedCalibrated);
       if (pos) {
-        const x = Number(pos.x_mm || 0);
-        const y = Number(pos.y_mm || 0);
+        // Keep the tracked head coordinate honest (do not clamp to the bed map).
+        // Clamping made the blue @ lie about edge positions and inverted short drags.
         state.currentPosition = {
-          x: state.positionCalibrationEnabled ? Math.max(0, Math.min(state.bed.width, x)) : x,
-          y: state.positionCalibrationEnabled ? Math.max(0, Math.min(state.bed.height, y)) : y,
+          x: Number(pos.x_mm || 0),
+          y: Number(pos.y_mm || 0),
         };
       }
       explainPositionUiTransition({
@@ -2977,16 +3528,31 @@
         ],
         [
           "Preview",
-          previewOverlay ? `${previewOverlay.job.id} · ${previewOverlay.width.toFixed(1)} × ${previewOverlay.height.toFixed(1)} mm${previewOverlay.offBed ? " — off bed" : ""}` : "-",
+          previewOverlay
+            ? `${previewOverlay.job.id} · ${previewOverlay.width.toFixed(1)} × ${previewOverlay.height.toFixed(1)} mm`
+              + (previewOverlay.fullyOffBed
+                ? " — entirely off bed (move Home)"
+                : previewOverlay.offBed
+                  ? " — extends off bed"
+                  : "")
+            : "-",
         ],
         ["Queue", server.queue_size != null ? server.queue_size : "-"],
         ["Known Jobs", state.jobs.length],
       ];
       $("stateList").innerHTML = rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join("");
+      if ($("calibrationOnTick")) {
+        $("calibrationOnTick").classList.toggle("show", Boolean(state.positionCalibrationEnabled));
+        $("calibrationOnTick").title = state.positionCalibrationEnabled
+          ? (state.positionBedCalibrated
+            ? "Plot-bed calibration is ON and ready"
+            : "Plot-bed calibration is ON — Set Bed Top Left still required")
+          : "Plot-bed calibration is OFF";
+      }
       if ($("calibrationStatus")) {
         $("calibrationStatus").textContent = state.positionCalibrationEnabled
           ? state.positionBedCalibrated
-            ? "ON — bed calibration is ready for absolute moves, Home, paper, and ink-well setup."
+            ? "ON — bed calibration is ready for absolute moves, Home, paper, and ink-well setup. Top-left is always the calibration corner."
             : "ON — not calibrated yet. Move the head to the physical top-left by the PCB, then press Set Bed Top Left."
           : "OFF — arrow controls use unrestricted local relative movement. Set Home creates local (0,0); absolute bed dragging is disabled.";
         $("calibrationStatus").classList.toggle("warn", !state.positionCalibrationEnabled || !state.positionBedCalibrated);
@@ -2995,12 +3561,12 @@
       $("calibrateTopLeft").disabled = Boolean(plotPositionOwner);
       $("calibrateTopLeft").title = plotPositionOwner
         ? `Continue or finish job ${plotPositionOwner.id} before changing bed calibration.`
-        : "Set the current physical point as the calibrated bed top-left.";
+        : "Free-move calibrate: motors off, park at physical top-left, then confirm.";
       $("setHome").disabled = Boolean(plotPositionOwner)
         || (state.positionCalibrationEnabled && !state.positionBedCalibrated);
       $("setHome").title = plotPositionOwner
         ? `Continue or finish job ${plotPositionOwner.id} before setting Home.`
-        : $("setHome").disabled ? "Set Bed Top Left successfully before setting Home." : "Set the current position as Home.";
+        : $("setHome").disabled ? "Calibrate bed top-left successfully before setting Home." : "Set the current position as Home.";
 
       if (!state.draggingHead) {
         if (positionDisplayKnown) {
@@ -3051,15 +3617,11 @@
     }
 
     function setMarkerPosition(element, x, y) {
-      let left = (x / state.bed.width) * 100;
-      let top = (1 - y / state.bed.height) * 100;
-      if (element.matches(".head-marker, .home-marker, .target-marker")) {
-        const rect = $("plotArea").getBoundingClientRect();
-        const halfWidthPercent = rect.width > 0 ? ((element.offsetWidth || 24) / 2 / rect.width) * 100 : 0;
-        const halfHeightPercent = rect.height > 0 ? ((element.offsetHeight || 24) / 2 / rect.height) * 100 : 0;
-        left = clamp(left, halfWidthPercent, 100 - halfWidthPercent);
-        top = clamp(top, halfHeightPercent, 100 - halfHeightPercent);
-      }
+      // left/top are the true bed coordinates; CSS translate(-50%,-50%) centers the
+      // glyph. Do not clamp — that used to pull edge markers inward so a short
+      // drag "right" still targeted left of the real head and the carriage backed up.
+      const left = (Number(x) / state.bed.width) * 100;
+      const top = (1 - Number(y) / state.bed.height) * 100;
       element.style.left = `${left}%`;
       element.style.top = `${top}%`;
     }
@@ -3119,7 +3681,9 @@
       }
       const width = calibratedPaper ? Number(paper.width_mm) : Number(footprint.width_mm);
       const height = calibratedPaper ? Number(paper.height_mm) : Number(footprint.height_mm);
-      const x = calibratedPaper ? Number(paper.top_right.x_mm) - width : Number(home.x_mm) - width;
+      // Paper anchors at its calibrated top-right. Without paper, Home is the
+      // AxiDraw plot origin (SVG top-left); content draws right and down.
+      const x = calibratedPaper ? Number(paper.top_right.x_mm) - width : Number(home.x_mm);
       const y = calibratedPaper ? Number(paper.top_right.y_mm) : Number(home.y_mm);
       if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
         marker.style.display = "none";
@@ -3138,7 +3702,7 @@
       marker.title = [
         calibratedPaper
           ? `Paper from calibrated top-right corner`
-          : `Plot footprint left and down from Home for ${job.id || "current job"}`,
+          : `Plot footprint right and down from Home for ${job.id || "current job"}`,
         `${width.toFixed(1)} × ${height.toFixed(1)} mm`,
         offBed ? "Warning: this footprint extends outside the calibrated bed." : "Within calibrated bed.",
       ].join("\n");
@@ -3165,7 +3729,9 @@
       const width = Number(footprint.width_mm);
       const height = Number(footprint.height_mm);
       const anchored = Boolean(origin || home);
-      const x = origin ? Number(origin.x_mm) : home ? Number(home.x_mm) - width : 0;
+      // plot_origin is already the SVG top-left (paper mode). Without it, Home
+      // is the AxiDraw start position — also top-left of the drawing.
+      const x = origin ? Number(origin.x_mm) : home ? Number(home.x_mm) : 0;
       const y = origin ? Number(origin.y_mm) : home ? Number(home.y_mm) : state.bed.height;
       if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
         marker.style.display = "none";
@@ -3175,49 +3741,138 @@
         return null;
       }
 
-      const offBed = x < 0 || y > state.bed.height || x + width > state.bed.width || y - height < 0;
+      // Full plot rect in bed coords (y is the top edge; content extends down).
+      const plotLeft = x;
+      const plotRight = x + width;
+      const plotTop = y;
+      const plotBottom = y - height;
+      const offBed = (
+        plotLeft < -0.05
+        || plotRight > state.bed.width + 0.05
+        || plotTop > state.bed.height + 0.05
+        || plotBottom < -0.05
+      );
+
+      // Clip the overlay to the bed so an off-edge Home still shows the
+      // on-bed portion of the art (otherwise a right-edge Home hides most of a
+      // wide plot past the map).
+      const visLeft = Math.max(0, plotLeft);
+      const visRight = Math.min(state.bed.width, plotRight);
+      const visTop = Math.min(state.bed.height, plotTop);
+      const visBottom = Math.max(0, plotBottom);
+      const visWidth = visRight - visLeft;
+      const visHeight = visTop - visBottom;
+      if (visWidth <= 0.05 || visHeight <= 0.05) {
+        // Entirely off the bed — pin a small badge at the nearest edge.
+        const badgeX = clamp(plotLeft, 0, state.bed.width - Math.min(width, state.bed.width * 0.2));
+        const badgeY = clamp(plotTop, Math.min(height, state.bed.height * 0.15), state.bed.height);
+        marker.style.display = "block";
+        marker.classList.add("warn");
+        marker.style.left = `${(badgeX / state.bed.width) * 100}%`;
+        marker.style.top = `${(1 - badgeY / state.bed.height) * 100}%`;
+        marker.style.width = `${Math.max(8, (Math.min(width, state.bed.width * 0.25) / state.bed.width) * 100)}%`;
+        marker.style.height = `${Math.max(6, (Math.min(height, state.bed.height * 0.15) / state.bed.height) * 100)}%`;
+        marker.dataset.label = `Off bed ${job.id || ""}`.trim();
+        marker.dataset.jobId = job.id || "";
+        marker.title = [
+          `Preview for job ${job.id || "-"} is entirely outside the bed`,
+          `${width.toFixed(1)} × ${height.toFixed(1)} mm from origin ${x.toFixed(1)}, ${y.toFixed(1)} mm`,
+          "Move Home (plot origin) so the drawing starts on the bed — content draws right and down from Home.",
+        ].join("\n");
+        const signature = `off|${layers.map((layer) => layer.url).join("|")}`;
+        if (marker.dataset.previewSignature !== signature) {
+          marker.innerHTML = layers.map((layer) => (
+            `<img src="${escapeHtml(layer.url || "")}" alt="" style="left:0;top:0;width:100%;height:100%">`
+          )).join("");
+          marker.dataset.previewSignature = signature;
+        }
+        return { job, width, height, offBed: true, anchored, fullyOffBed: true };
+      }
+
+      // Full-footprint image sized relative to the clipped marker, then shifted
+      // so the visible window shows the correct SVG slice.
+      const imgLeftPct = -((visLeft - plotLeft) / visWidth) * 100;
+      const imgTopPct = -((plotTop - visTop) / visHeight) * 100;
+      const fullWPct = (width / visWidth) * 100;
+      const fullHPct = (height / visHeight) * 100;
+
       marker.style.display = "block";
-      marker.style.left = `${(x / state.bed.width) * 100}%`;
-      marker.style.top = `${(1 - y / state.bed.height) * 100}%`;
-      marker.style.width = `${(width / state.bed.width) * 100}%`;
-      marker.style.height = `${(height / state.bed.height) * 100}%`;
-      marker.dataset.label = `${anchored ? "Preview" : "Unanchored preview"} ${job.id || ""}`.trim();
+      marker.classList.toggle("warn", offBed);
+      marker.style.left = `${(visLeft / state.bed.width) * 100}%`;
+      marker.style.top = `${(1 - visTop / state.bed.height) * 100}%`;
+      marker.style.width = `${(visWidth / state.bed.width) * 100}%`;
+      marker.style.height = `${(visHeight / state.bed.height) * 100}%`;
+      marker.dataset.label = `${offBed ? "Off bed" : anchored ? "Preview" : "Unanchored"} ${job.id || ""}`.trim();
       marker.dataset.jobId = job.id || "";
       marker.title = [
         `Preview for job ${job.id || "-"}`,
         `${width.toFixed(1)} × ${height.toFixed(1)} mm`,
-        anchored
-          ? "Placed using the saved paper/Home coordinates."
-          : "Position calibration is unavailable, so this is shown at the bed corner for shape inspection only.",
-        offBed ? "Warning: this preview extends outside the calibrated bed." : "Within calibrated bed.",
+        origin
+          ? "Placed using the paper-aligned plot origin (SVG top-left)."
+          : home
+            ? "Placed with Home as the plot origin (SVG top-left); content draws right and down."
+            : "Position calibration is unavailable, so this is shown at the bed corner for shape inspection only.",
+        offBed
+          ? "Warning: part of this preview is outside the bed (showing the on-bed portion). Move Home so the full drawing fits, or enable Paper placement."
+          : "Within calibrated bed.",
       ].join("\n");
-      const signature = layers.map((layer) => `${layer.index}:${layer.url}:${layer.width_mm}:${layer.height_mm}`).join("|");
+      const signature = [
+        visLeft.toFixed(2),
+        visTop.toFixed(2),
+        visWidth.toFixed(2),
+        visHeight.toFixed(2),
+        ...layers.map((layer) => `${layer.index}:${layer.url}:${layer.width_mm}:${layer.height_mm}`),
+      ].join("|");
       if (marker.dataset.previewSignature !== signature) {
         marker.innerHTML = layers.map((layer) => {
-          const layerWidth = clamp((Number(layer.width_mm) / width) * 100, 0.1, 100);
-          const layerHeight = clamp((Number(layer.height_mm) / height) * 100, 0.1, 100);
+          const layerScaleW = clamp(Number(layer.width_mm) / width, 0.01, 1);
+          const layerScaleH = clamp(Number(layer.height_mm) / height, 0.01, 1);
           return `<img
             src="${escapeHtml(layer.url || "")}"
             alt=""
             title="${escapeHtml(layer.name || `Layer ${layer.index || ""}`)}"
-            style="width:${layerWidth}%;height:${layerHeight}%"
+            style="left:${imgLeftPct}%;top:${imgTopPct}%;width:${fullWPct * layerScaleW}%;height:${fullHPct * layerScaleH}%"
           >`;
         }).join("");
         marker.dataset.previewSignature = signature;
       }
-      return { job, width, height, offBed, anchored };
+      return { job, width, height, offBed, anchored, fullyOffBed: false };
     }
 
     async function moveToTarget(target) {
       const speed = Number($("speed").value);
-      await post("/plotter/move_to", {
-        x_mm: Number(target.x.toFixed(3)),
-        y_mm: Number(target.y.toFixed(3)),
+      const x_mm = clamp(Number(target.x), 0, state.bed.width);
+      const y_mm = clamp(Number(target.y), 0, state.bed.height);
+      const result = await post("/plotter/move_to", {
+        x_mm: Number(x_mm.toFixed(3)),
+        y_mm: Number(y_mm.toFixed(3)),
         speed_mm_s: speed,
+        // Helps the server detect UI/controller desync after recovery or edge drags.
+        client_x_mm: state.currentPosition ? Number(state.currentPosition.x) : null,
+        client_y_mm: state.currentPosition ? Number(state.currentPosition.y) : null,
       });
-      state.currentPosition = { x: target.x, y: target.y };
-      setMarkerPosition($("headMarker"), target.x, target.y);
-      setMessage(`Moving to ${target.x.toFixed(1)}, ${target.y.toFixed(1)} mm`);
+      // Prefer the step-reconciled end position from the server; never leave the
+      // blue marker on a pure client target if the controller ended elsewhere.
+      const end = result && result.end ? result.end : null;
+      const x = end && end.x_mm != null ? Number(end.x_mm) : x_mm;
+      const y = end && end.y_mm != null ? Number(end.y_mm) : y_mm;
+      state.currentPosition = { x, y };
+      setMarkerPosition($("headMarker"), x, y);
+      const desync = result && result.client_position_error_mm != null
+        ? Number(result.client_position_error_mm)
+        : 0;
+      const snapped = Boolean(result && result.bed_frame_snapped);
+      if (snapped || desync > 3) {
+        setMessage(
+          `Moved to ${x.toFixed(1)}, ${y.toFixed(1)} mm. `
+          + (snapped
+            ? "Bed frame was re-snapped (controller XY had drifted outside the bed)."
+            : `On-screen @ was ${desync.toFixed(1)} mm off the controller — re-synced.`),
+          { modal: true, durationMs: 6000 }
+        );
+      } else {
+        setMessage(`Moved to ${x.toFixed(1)}, ${y.toFixed(1)} mm`);
+      }
       await refresh();
     }
 
@@ -3307,11 +3962,15 @@
           return;
         }
         event.preventDefault();
+        // Snap @ to the live controller estimate before the drag so we never
+        // start from a stale/clamped on-screen position (looks like inverted moves).
+        if (state.currentPosition) {
+          setMarkerPosition($("headMarker"), state.currentPosition.x, state.currentPosition.y);
+        }
         state.draggingHead = true;
         $("headMarker").classList.add("dragging");
         $("headMarker").setPointerCapture(event.pointerId);
         state.dragTarget = bedPointFromEvent(event);
-        setMarkerPosition($("headMarker"), state.dragTarget.x, state.dragTarget.y);
         setMarkerPosition($("targetMarker"), state.dragTarget.x, state.dragTarget.y);
         $("targetMarker").style.display = "block";
       });
@@ -3363,47 +4022,15 @@
         if (el) el.textContent = String(rounded);
       }
 
-      async function captureLiveZAs(which) {
-        // which: "up" => max lift (pen_pos_up), "down" => max lower (pen_pos_down)
+      function readLiveZHeight() {
         let height = state.penLiveHeight;
         if (height == null) {
           const text = $("penLiveHeight") && $("penLiveHeight").textContent;
           const parsed = Number(text);
           if (Number.isFinite(parsed)) height = parsed;
         }
-        if (height == null || !Number.isFinite(Number(height))) {
-          setMessage("Jog Z first (Z ↑/↓ or Shift+arrows) so the live height is known.", {
-            modal: true,
-            kind: "error",
-          });
-          return;
-        }
-        height = Math.max(0, Math.min(100, Math.round(Number(height))));
-        if (which === "up") {
-          const down = clamp(inputNumber("penDownValue", 35), 0, 100);
-          if (height <= down) {
-            setMessage(
-              `Max lift (${height}) must be higher than pen down (${down}). Lower the pen-down value or raise Z further.`,
-              { modal: true, kind: "error" }
-            );
-            return;
-          }
-          $("penUpValue").value = String(height);
-          await savePenSettings();
-          setMessage(`Max lift set to ${height} (saved as Pen up).`, { modal: true, durationMs: 5000 });
-        } else {
-          const up = clamp(inputNumber("penUpValue", 65), 0, 100);
-          if (height >= up) {
-            setMessage(
-              `Max lower (${height}) must be lower than pen up (${up}). Raise the pen-up value or lower Z further.`,
-              { modal: true, kind: "error" }
-            );
-            return;
-          }
-          $("penDownValue").value = String(height);
-          await savePenSettings();
-          setMessage(`Max lower set to ${height} (saved as Pen down).`, { modal: true, durationMs: 5000 });
-        }
+        if (height == null || !Number.isFinite(Number(height))) return null;
+        return Math.max(0, Math.min(100, Math.round(Number(height))));
       }
 
       function isArrowCode(code) {
@@ -3534,7 +4161,7 @@
       $("statusModalClose").addEventListener("click", hideStatusModal);
       $("speed").addEventListener("input", () => {
         storageSet("manualMoveSpeed", $("speed").value);
-        renderSpeedEstimates();
+        updateManualSpeedUi({ warnOnCross: true });
       });
 
       $("penUp").addEventListener("click", () => {
@@ -3545,61 +4172,313 @@
         withButtonFeedback("penDown", "Lowering pen…", () => sendPen("down"))
           .catch((error) => showError(error));
       });
-      $("penZUp").addEventListener("click", () => {
-        jogPenZ(2).catch((error) => showError(error));
-      });
-      $("penZDown").addEventListener("click", () => {
-        jogPenZ(-2).catch((error) => showError(error));
-      });
-      // Hold-to-repeat for on-screen Z buttons
-      ["penZUp", "penZDown"].forEach((id) => {
-        const btn = $(id);
-        let timer = null;
-        const delta = id === "penZUp" ? 2 : -2;
-        const stop = () => {
-          if (timer != null) {
-            window.clearInterval(timer);
-            timer = null;
+      // Z jog for the pen-setup wizard (and Shift+arrows globally) lives below.
+      const penSetup = {
+        open: false,
+        step: 0,
+        top: 100,
+        contact: null,
+        penDown: null,
+        steps: [
+          {
+            label: "Step 1 of 5 — Raise to top",
+            body:
+              "Raise the Z motor to the top of its map (100). Confirm the holder is clear of the paper so you can mount the pen safely.",
+            hint:
+              "Click Raise to top, wait for motion, then confirm. Map 100 is the highest / most retracted position.",
+            primary: "Raise to top",
+            showJog: false,
+          },
+          {
+            label: "Step 2 of 5 — Mount the pen",
+            body:
+              "With Z at the top, mount the pen in the holder. "
+              + "Do not set it extremely high or low — gradual soft-in/out needs map room above and below first contact.",
+            hint:
+              "Target: after mounting, first paper contact should land around map 50–78 when you lower Z. "
+              + "If contact is near 100, the pen sticks out too far (mount higher in the clamp). "
+              + "If contact is near 0, the pen is too short (mount lower / extend).",
+            primary: "Pen is mounted",
+            showJog: false,
+          },
+          {
+            label: "Step 3 of 5 — First paper contact",
+            body:
+              "Lower Z slowly until the nib just marks the paper. Use Z ↓ / Shift+↓. "
+              + "Stop at first light contact — not heavy pressure.",
+            hint:
+              "Live coaching updates as you lower. Aim for contact in the 50–78 band so soft-in/out has travel.",
+            primary: "Capture first contact",
+            showJog: true,
+          },
+          {
+            label: "Step 4 of 5 — Drawing pressure (optional)",
+            body:
+              "Optionally lower a little more for the drawing line weight you want. "
+              + "Or keep first contact as pen-down if the light mark is already good.",
+            hint:
+              "A few map units below contact is typical. Leave room above 0 so you are not on the servo floor.",
+            primary: "Use current height as drawing",
+            showJog: true,
+            secondaryPrimary: true,
+          },
+          {
+            label: "Step 5 of 5 — Save setup",
+            body:
+              "Review the heights, then save. Pen up stays at the top; pen down is your drawing height; "
+              + "pause clearance is set automatically between them.",
+            hint: "You can re-run this wizard any time you change pens or paper thickness.",
+            primary: "Save pen setup",
+            showJog: false,
+          },
+        ],
+        dialog() { return $("penSetupDialog"); },
+        setLive(height) {
+          updatePenLiveHeightDisplay(height);
+          if ($("penSetupLiveHeight")) {
+            $("penSetupLiveHeight").textContent = height == null ? "—" : String(Math.round(Number(height)));
           }
-        };
+        },
+        async refreshEval() {
+          const evalEl = $("penSetupEval");
+          if (!evalEl || this.contact == null) {
+            if (evalEl) evalEl.style.display = "none";
+            return;
+          }
+          const penDown = this.penDown != null
+            ? this.penDown
+            : Math.max(0, this.contact - 3);
+          try {
+            const result = await post("/plotter/pen/setup/evaluate", {
+              pen_pos_up: this.top,
+              pen_pos_down: penDown,
+              contact: this.contact,
+            });
+            const evaluation = result.evaluation || {};
+            const grade = evaluation.grade || "—";
+            evalEl.style.display = "block";
+            evalEl.textContent = [
+              `Check: ${grade} · span ${evaluation.span != null ? evaluation.span : "—"} map units`,
+              evaluation.mount_hint || "",
+              evaluation.gradual_hint || "",
+            ].filter(Boolean).join(" ");
+            evalEl.style.borderLeft = grade === "good"
+              ? "3px solid var(--ok)"
+              : grade === "marginal"
+                ? "3px solid var(--warn)"
+                : "3px solid var(--danger)";
+            evalEl.style.paddingLeft = "8px";
+          } catch (_error) {
+            evalEl.style.display = "none";
+          }
+        },
+        render() {
+          const step = this.steps[this.step];
+          $("penSetupStepLabel").textContent = step.label;
+          $("penSetupBody").textContent = step.body;
+          $("penSetupHint").textContent = step.hint;
+          $("penSetupJog").style.display = step.showJog ? "flex" : "none";
+          $("penSetupBack").style.visibility = this.step > 0 ? "visible" : "hidden";
+          $("penSetupPrimary").textContent = step.primary;
+          $("penSetupPrimary").disabled = false;
+          this.setLive(state.penLiveHeight);
+          if (this.step >= 2 && this.contact != null) this.refreshEval();
+          else {
+            $("penSetupEval").style.display = "none";
+          }
+          if (this.step === 3) {
+            // Offer keeping contact as drawing height via long-press? Use a second button text note.
+            $("penSetupHint").textContent = step.hint
+              + (this.contact != null
+                ? ` First contact was ${this.contact}. Current live Z will become pen down.`
+                : "");
+          }
+          if (this.step === 4) {
+            const down = this.penDown != null ? this.penDown : this.contact;
+            $("penSetupBody").textContent =
+              `About to save: pen up ${this.top}, first contact ${this.contact}, `
+              + `drawing (pen down) ${down}. Pause clearance is chosen automatically.`;
+            this.refreshEval();
+          }
+        },
+        show() {
+          this.step = 0;
+          this.top = 100;
+          this.contact = null;
+          this.penDown = null;
+          const dialog = this.dialog();
+          dialog.hidden = false;
+          dialog.classList.add("show");
+          this.open = true;
+          this.render();
+          $("penSetupPrimary").focus();
+        },
+        close() {
+          const dialog = this.dialog();
+          dialog.classList.remove("show");
+          dialog.hidden = true;
+          this.open = false;
+        },
+        async primary() {
+          const primaryBtn = $("penSetupPrimary");
+          primaryBtn.disabled = true;
+          try {
+            if (this.step === 0) {
+              setMessage("Raising Z to top…", { modal: true, kind: "busy", sticky: true });
+              const result = await post("/plotter/pen/go_height", { top: true, height: 100 });
+              this.top = Math.round(Number(result.height != null ? result.height : 100));
+              this.setLive(result.pen_live_height);
+              hideStatusModal();
+              this.step = 1;
+              this.render();
+              setMessage(`Z at top (map ${this.top}). Mount the pen, then continue.`);
+              return;
+            }
+            if (this.step === 1) {
+              this.step = 2;
+              this.render();
+              return;
+            }
+            if (this.step === 2) {
+              const height = readLiveZHeight();
+              if (height == null) {
+                setMessage("Jog Z until the live height is known, then capture first contact.", {
+                  modal: true,
+                  kind: "error",
+                });
+                return;
+              }
+              if (height >= this.top) {
+                setMessage(
+                  `Contact (${height}) must be below the top (${this.top}). Lower Z until the nib marks the paper.`,
+                  { modal: true, kind: "error" }
+                );
+                return;
+              }
+              this.contact = height;
+              this.step = 3;
+              this.render();
+              await this.refreshEval();
+              return;
+            }
+            if (this.step === 3) {
+              const height = readLiveZHeight();
+              if (height == null) {
+                setMessage("Jog Z to the drawing pressure you want, or stay at first contact.", {
+                  modal: true,
+                  kind: "error",
+                });
+                return;
+              }
+              if (this.contact != null && height > this.contact) {
+                setMessage(
+                  `Drawing height (${height}) is above first contact (${this.contact}). Lower Z or re-capture contact.`,
+                  { modal: true, kind: "error" }
+                );
+                return;
+              }
+              this.penDown = height;
+              this.step = 4;
+              this.render();
+              return;
+            }
+            if (this.step === 4) {
+              setMessage("Saving pen setup…", { modal: true, kind: "busy", sticky: true });
+              const result = await post("/plotter/pen/setup/commit", {
+                pen_pos_up: this.top,
+                contact: this.contact,
+                pen_pos_down: this.penDown,
+              });
+              if (result.pen_settings) {
+                $("penUpValue").value = String(result.pen_settings.pen_pos_up);
+                $("penDownValue").value = String(result.pen_settings.pen_pos_down);
+                $("pauseClearanceValue").value = String(result.pen_settings.pause_clearance_pos);
+                if (state.config) {
+                  state.config.pen_pos_up = result.pen_settings.pen_pos_up;
+                  state.config.pen_pos_down = result.pen_settings.pen_pos_down;
+                  state.config.pause_clearance_pos = result.pen_settings.pause_clearance_pos;
+                }
+              }
+              hideStatusModal();
+              this.close();
+              renderServerInfo();
+              setMessage(result.message || "Pen setup saved.", {
+                modal: true,
+                durationMs: 14000,
+                kind: result.evaluation && result.evaluation.grade === "poor" ? "error" : undefined,
+              });
+              await refresh();
+            }
+          } catch (error) {
+            hideStatusModal();
+            showError(error);
+          } finally {
+            primaryBtn.disabled = false;
+          }
+        },
+        back() {
+          if (this.step <= 0) return;
+          this.step -= 1;
+          if (this.step < 2) this.contact = null;
+          if (this.step < 3) this.penDown = null;
+          this.render();
+        },
+      };
+
+      $("penSetupWizard").addEventListener("click", () => {
+        penSetup.show();
+      });
+      $("penSetupCancel").addEventListener("click", () => penSetup.close());
+      $("penSetupBack").addEventListener("click", () => penSetup.back());
+      $("penSetupPrimary").addEventListener("click", () => {
+        penSetup.primary().catch((error) => showError(error));
+      });
+      $("penSetupDialog").addEventListener("click", (event) => {
+        if (event.target === $("penSetupDialog")) penSetup.close();
+      });
+      window.addEventListener("keydown", (event) => {
+        if (!penSetup.open) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          penSetup.close();
+        }
+      });
+      // Wizard jog buttons (same as main Z jog).
+      [["penSetupZUp", 2], ["penSetupZDown", -2]].forEach(([id, delta]) => {
+        const btn = $(id);
+        if (!btn) return;
+        let timer = null;
+        const stop = () => { if (timer) { window.clearInterval(timer); timer = null; } };
         btn.addEventListener("pointerdown", (event) => {
           event.preventDefault();
           btn.setPointerCapture(event.pointerId);
-          jogPenZ(delta);
+          jogPenZ(delta).then(() => {
+            if (penSetup.open) {
+              penSetup.setLive(state.penLiveHeight);
+              if (penSetup.step >= 2) penSetup.refreshEval();
+            }
+          }).catch((error) => showError(error));
           stop();
-          timer = window.setInterval(() => jogPenZ(delta), 180);
+          timer = window.setInterval(() => {
+            jogPenZ(delta).then(() => {
+              if (penSetup.open) {
+                penSetup.setLive(state.penLiveHeight);
+                if (penSetup.step >= 2) penSetup.refreshEval();
+              }
+            }).catch((error) => showError(error));
+          }, 180);
         });
         btn.addEventListener("pointerup", stop);
         btn.addEventListener("pointercancel", stop);
         btn.addEventListener("pointerleave", stop);
       });
-      $("penSetMaxLift").addEventListener("click", () => {
-        withButtonFeedback("penSetMaxLift", "Saving max lift…", () => captureLiveZAs("up"))
-          .catch((error) => showError(error));
-      });
-      $("penSetMaxLower").addEventListener("click", () => {
-        withButtonFeedback("penSetMaxLower", "Saving max lower…", () => captureLiveZAs("down"))
-          .catch((error) => showError(error));
-      });
-      $("penSeat").addEventListener("click", () => {
-        withButtonFeedback("penSeat", "Lowering for pen seat…", async () => {
-          await savePenSettings();
-          return post("/plotter/pen/seat", {
-            pen_pos_up: clamp(inputNumber("penUpValue", 65), 0, 100),
-          });
-        })
-          .then((result) => {
-            setMessage(result.message || "Pen lowered for seating.", { modal: true, durationMs: 15000 });
-            return refresh();
-          })
-          .catch((error) => showError(error));
-      });
+
       $("penCalibrate").addEventListener("click", () => {
         if (state.positionCalibrationEnabled && !state.positionBedCalibrated) {
-          setMessage("Set Bed Top Left before running pen calibration.", { modal: true, kind: "error" });
+          setMessage("Set Bed Top Left before running the pen test strip.", { modal: true, kind: "error" });
           return;
         }
-        withButtonFeedback("penCalibrate", "Calibrating pen…", async () => {
+        withButtonFeedback("penCalibrate", "Running pen test strip…", async () => {
           await savePenSettings();
           return post("/plotter/pen/calibrate", {
             pen_pos_up: clamp(inputNumber("penUpValue", 65), 0, 100),
@@ -3615,7 +4494,7 @@
                 state.config.pen_pos_down = result.pen_settings.pen_pos_down;
               }
             }
-            setMessage(result.message || "Pen calibration finished.", { modal: true, durationMs: 12000 });
+            setMessage(result.message || "Pen test strip finished.", { modal: true, durationMs: 12000 });
             return refresh();
           })
           .catch((error) => showError(error));
@@ -3651,20 +4530,34 @@
           .catch((error) => showError(error));
       });
       $("penProfile").addEventListener("change", () => {
-        renderPenProfile();
         const profile = selectedPenProfile();
+        if (profile && profile.id !== "custom") {
+          applyProfileToFields(profile);
+        } else {
+          renderPenProfile();
+        }
         savePenSettings()
           .then(() => {
-            const ramp = Number((profile && profile.gradual_ramp_mm) || 0);
-            const exitRamp = Number((profile && profile.gradual_exit_ramp_mm) || ramp);
+            const motion = readGradualFields();
+            const ramp = Number(motion.gradual_ramp_mm || 0);
+            const exitRamp = Number(motion.gradual_exit_ramp_mm || 0);
             setMessage(
               ramp > 0
-                ? `${profile.name} selected. New jobs will lower the pen over the first ${ramp} mm and raise it over the final ${exitRamp} mm of each stroke. Existing queued jobs keep their saved profile; Continue refreshes a paused job.`
-                : "Standard pen profile selected. New jobs will use normal endpoint pen down/up motion.",
+                ? `${(profile && profile.name) || "Profile"} applied. New jobs lower over ${ramp} mm and raise over ${exitRamp} mm. Queued jobs keep their snapshot.`
+                : `${(profile && profile.name) || "Standard"} selected. New jobs use normal endpoint pen down/up (optional soft lift still applies).`,
               { modal: true, durationMs: 9000 }
             );
           })
           .catch((error) => showError(error));
+      });
+      ["gradualRampMm", "gradualExitRampMm", "gradualTailMm", "gradualSegmentMm"].forEach((id) => {
+        $(id).addEventListener("change", () => {
+          syncProfileSelectToFields();
+          setMessage("Saving stroke Z settings…");
+          Promise.all([savePenSettings(), savePlotSettings()])
+            .then(() => setMessage("Stroke Z settings saved."))
+            .catch((error) => showError(error));
+        });
       });
       $("plotDownMinus").addEventListener("click", () => adjustPlotSpeed("plotDownSpeed", -5));
       $("plotDownPlus").addEventListener("click", () => adjustPlotSpeed("plotDownSpeed", 5));
@@ -3703,7 +4596,7 @@
       });
       $("setHome").addEventListener("click", () => {
         if (state.positionCalibrationEnabled && !state.positionBedCalibrated) {
-          setMessage("Set Bed Top Left successfully before setting Home.", { modal: true, kind: "error" });
+          setMessage("Calibrate bed top-left successfully before setting Home.", { modal: true, kind: "error" });
           return;
         }
         withButtonFeedback("setHome", "Setting home…", () => post("/plotter/home/set"))
@@ -3715,27 +4608,136 @@
           })
           .catch((error) => showError(error));
       });
-      $("calibrateTopLeft").addEventListener("click", () => {
-        withButtonFeedback(
-          "calibrateTopLeft",
-          "Calibrating top-left…",
-          () => post("/plotter/position/set", { x_mm: 0, y_mm: state.bed.height, reset_home: true })
-        )
-          .then((result) => {
+      const calibrateDialog = {
+        open: false,
+        motorsWereEnabled: null,
+        async show() {
+          const dialog = $("calibrateDialog");
+          if (!dialog) return;
+          if ($("calibrateDialogHeight")) {
+            $("calibrateDialogHeight").textContent = String(state.bed.height);
+          }
+          this.motorsWereEnabled = state.motorsEnabled !== false;
+          dialog.hidden = false;
+          dialog.classList.add("show");
+          this.open = true;
+          $("calibrateDialogConfirm").disabled = true;
+          $("calibrateDialogCancel").disabled = true;
+          try {
+            await post("/plotter/motors", { enabled: false });
+            if ($("motorsEnabled")) $("motorsEnabled").checked = false;
+            state.motorsEnabled = false;
+            $("calibrateDialogHint").textContent =
+              "Motors are OFF. Free-move the head to the physical top-left, then click Set as top-left.";
+          } catch (error) {
+            this.close({ silent: true });
+            showError(error);
+            return;
+          } finally {
+            $("calibrateDialogConfirm").disabled = false;
+            $("calibrateDialogCancel").disabled = false;
+          }
+          $("calibrateDialogConfirm").focus();
+        },
+        close({ silent = false } = {}) {
+          const dialog = $("calibrateDialog");
+          if (!dialog) return;
+          dialog.classList.remove("show");
+          dialog.hidden = true;
+          this.open = false;
+          if (!silent) refresh();
+        },
+        async cancel() {
+          $("calibrateDialogCancel").disabled = true;
+          $("calibrateDialogConfirm").disabled = true;
+          try {
+            await post("/plotter/motors", { enabled: true });
+            if ($("motorsEnabled")) $("motorsEnabled").checked = true;
+            state.motorsEnabled = true;
+            setMessage(
+              "Calibration cancelled. Motors re-enabled. If you moved the head by hand, run Calibrate bed again before absolute moves.",
+              { modal: true }
+            );
+          } catch (error) {
+            showError(error);
+          } finally {
+            this.close();
+          }
+        },
+        async confirm() {
+          $("calibrateDialogCancel").disabled = true;
+          $("calibrateDialogConfirm").disabled = true;
+          $("calibrateDialogHint").textContent = "Enabling motors and setting top-left…";
+          try {
+            const result = await post("/plotter/position/calibrate_top_left", {});
             state.positionBedCalibrated = result.bed_calibrated === true;
+            state.positionCalibrationEnabled = result.calibration_enabled !== false;
+            if ($("calibrationEnabled")) $("calibrationEnabled").checked = state.positionCalibrationEnabled;
+            if ($("motorsEnabled")) $("motorsEnabled").checked = true;
+            state.motorsEnabled = true;
             applyPositionResponse(result);
             const pos = result.position_estimate || { x_mm: 0, y_mm: state.bed.height };
             setMessage(
-              `Calibrated top-left at ${Number(pos.x_mm).toFixed(1)}, ${Number(pos.y_mm).toFixed(1)} mm.`,
+              result.message
+                || `Bed top-left set at ${Number(pos.x_mm).toFixed(1)}, ${Number(pos.y_mm).toFixed(1)} mm. Motors are on.`,
               { modal: true }
             );
+            this.close();
             refresh();
-          })
-          .catch((error) => showError(error));
+          } catch (error) {
+            $("calibrateDialogHint").textContent =
+              "Could not finish calibration. Fix the error, leave the head at top-left, and try Set as top-left again — or Cancel.";
+            $("calibrateDialogCancel").disabled = false;
+            $("calibrateDialogConfirm").disabled = false;
+            showError(error);
+          }
+        },
+      };
+
+      $("calibrateTopLeft").addEventListener("click", () => {
+        if (state.activeJob && ["running", "dipping", "queued_for_resume"].includes(state.activeJob.status)) {
+          setMessage("Finish or pause the active job before calibrating the bed.", { modal: true, kind: "error" });
+          return;
+        }
+        calibrateDialog.show().catch((error) => showError(error));
+      });
+      $("calibrateDialogCancel").addEventListener("click", () => {
+        calibrateDialog.cancel().catch((error) => showError(error));
+      });
+      $("calibrateDialogConfirm").addEventListener("click", () => {
+        calibrateDialog.confirm().catch((error) => showError(error));
+      });
+      $("calibrateDialog").addEventListener("click", (event) => {
+        if (event.target === $("calibrateDialog")) {
+          calibrateDialog.cancel().catch((error) => showError(error));
+        }
+      });
+      window.addEventListener("keydown", (event) => {
+        if (!calibrateDialog.open) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          calibrateDialog.cancel().catch((error) => showError(error));
+        }
       });
       $("returnHome").addEventListener("click", () => {
-        withButtonFeedback("returnHome", "Returning home…", () => post("/plotter/home/return").then(() => refresh()))
-          .catch((error) => showError(error));
+        withButtonFeedback("returnHome", "Returning home…", async () => {
+          const result = await post("/plotter/home/return");
+          // Snap the @ marker immediately from the move response. Relying only
+          // on refresh can leave a stale step-counter cache on screen until the
+          // next successful telemetry poll (especially right after jogs).
+          applyPositionResponse(result);
+          const pos = result && result.position_estimate;
+          if (pos) {
+            setMessage(
+              `Home · ${Number(pos.x_mm).toFixed(1)}, ${Number(pos.y_mm).toFixed(1)} mm`
+              + (result.home_error_mm != null ? ` (error ${Number(result.home_error_mm).toFixed(2)} mm)` : "")
+            );
+          } else {
+            setMessage("Returned to Home.");
+          }
+          await refresh();
+          return result;
+        }).catch((error) => showError(error));
       });
       $("motorsEnabled").addEventListener("change", async () => {
         const toggle = $("motorsEnabled");
@@ -3776,12 +4778,22 @@
           if (prompt.action === "start") {
             const enabled = autoDipRequestedForJob();
             const interval = autoDipIntervalValue();
-            const plotResult = await post("/plotter/plot_settings", { auto_dip_enabled: enabled, dip_interval_s: interval });
+            const breakStrokes = breakLongStrokesEnabled();
+            const plotResult = await post("/plotter/plot_settings", {
+              auto_dip_enabled: enabled,
+              dip_interval_s: interval,
+              break_long_strokes: breakStrokes,
+            });
             if (state.config) {
               state.config.auto_dip_enabled = plotResult.plot_settings.auto_dip_enabled;
               state.config.dip_interval_s = plotResult.plot_settings.dip_interval_s;
+              state.config.break_long_strokes = Boolean(plotResult.plot_settings.break_long_strokes);
             }
-            return post("/operator/continue", { auto_dip_enabled: enabled, dip_interval_s: interval }, false);
+            return post("/operator/continue", {
+              auto_dip_enabled: enabled,
+              dip_interval_s: interval,
+              break_long_strokes: breakStrokes,
+            }, false);
           }
           return post("/operator/continue", {}, false);
         })
@@ -3791,12 +4803,12 @@
 
       $("operatorContinue").addEventListener("click", () => {
         const prompt = state.lastState && state.lastState.server && state.lastState.server.operator_prompt || {};
-        if (prompt.active) {
-          continueOperatorPrompt($("operatorContinue"));
-          return;
-        }
         if (state.pausedJob) {
           resumePausedJob(state.pausedJob.id, $("operatorContinue")).catch((error) => showError(error));
+          return;
+        }
+        if (prompt.active) {
+          continueOperatorPrompt($("operatorContinue"));
           return;
         }
         setMessage("No operator prompt or paused job to continue.");
@@ -3855,6 +4867,12 @@
         cancelQueuedJob(button.dataset.cancelQueuedJobId, button).catch((error) => showError(error));
       });
       document.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-cancel-paused-job-id]");
+        if (!button || button.disabled) return;
+        event.preventDefault();
+        cancelPausedJob(button.dataset.cancelPausedJobId, button).catch((error) => showError(error));
+      });
+      document.addEventListener("click", (event) => {
         const button = event.target.closest("[data-rotate-queued-job-id]");
         if (!button || button.disabled) return;
         event.preventDefault();
@@ -3889,6 +4907,9 @@
         withButtonFeedback("wellTest", "Starting test cycle…", () => saveInkWell().then(() => post("/plotter/ink_well/test")))
           .then((result) => {
             applyInkWell(result.ink_well);
+            if (result.result && result.result.actual_position) {
+              applyPositionResponse({ position_estimate: result.result.actual_position });
+            }
             setMessage(result.message);
             refresh();
           })
@@ -3924,13 +4945,19 @@
       });
       $("autoDip").addEventListener("change", renderAutoDipStatus);
       $("dipInterval").addEventListener("input", renderAutoDipStatus);
+      if ($("breakLongStrokes")) {
+        $("breakLongStrokes").addEventListener("change", renderAutoDipStatus);
+      }
       $("wellSaveAutoDip").addEventListener("click", () => {
         withButtonFeedback("wellSaveAutoDip", "Saving auto-dip…", () => saveAutoDipSettings())
           .then(({ plotResult, jobResult }) => {
             const plotText = plotResult.plot_settings.auto_dip_enabled ? "enabled" : "disabled";
             const interval = Number(plotResult.plot_settings.dip_interval_s || 60);
+            const breakText = plotResult.plot_settings.break_long_strokes
+              ? " long strokes may be cut for dips"
+              : " stroke protect on";
             const jobText = jobResult && jobResult.message ? ` ${jobResult.message}` : "";
-            setMessage(`Auto-dip default ${plotText}; pen-down travel before dip ${interval}s.${jobText}`);
+            setMessage(`Auto-dip default ${plotText}; pen-down travel before dip ${interval}s;${breakText}.${jobText}`);
             refresh();
           })
           .catch((error) => showError(error));

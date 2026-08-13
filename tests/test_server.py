@@ -65,10 +65,13 @@ class RouteContractTests(unittest.TestCase):
                 (("POST",), "/plotter/paper"),
                 (("POST",), "/plotter/pen"),
                 (("POST",), "/plotter/pen/calibrate"),
+                (("POST",), "/plotter/pen/go_height"),
                 (("POST",), "/plotter/pen/jog"),
-                (("POST",), "/plotter/pen/seat"),
+                (("POST",), "/plotter/pen/setup/commit"),
+                (("POST",), "/plotter/pen/setup/evaluate"),
                 (("POST",), "/plotter/pen_settings"),
                 (("POST",), "/plotter/plot_settings"),
+                (("POST",), "/plotter/position/calibrate_top_left"),
                 (("POST",), "/plotter/position/calibration"),
                 (("POST",), "/plotter/position/set"),
             ],
@@ -215,11 +218,27 @@ class MotionSafetyTests(unittest.TestCase):
         request = mock.Mock()
         request.client.host = "127.0.0.1"
 
+        with server.position_lock:
+            server.position_bed_calibrated = True
+            server.position_offset.update({"x_mm": 10.0, "y_mm": 20.0})
+            server.position_current = {"x_mm": 100.0, "y_mm": 200.0}
+
         with (
             mock.patch.object(server.serial, "Serial") as serial_cls,
-            mock.patch.object(server, "read_motor_resolution", return_value=(0, 0)) as resolution,
+            mock.patch.object(server, "read_motor_resolution", side_effect=[(0, 0), (1, 1)]) as resolution,
+            mock.patch.object(
+                server,
+                "read_step_position",
+                return_value=(0, 0, {"x_mm": 0.0, "y_mm": 0.0}),
+            ),
+            mock.patch.object(
+                server,
+                "current_position_estimate",
+                return_value={"x_mm": 100.0, "y_mm": 200.0},
+            ),
             mock.patch.object(server, "raw_command", return_value="OK") as raw,
             mock.patch.object(server, "run_manual_command") as manual,
+            mock.patch.object(server, "save_position_offset_unlocked"),
         ):
             serial_port = serial_cls.return_value.__enter__.return_value
             result = server.plotter_motors(
@@ -231,9 +250,12 @@ class MotionSafetyTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["method"], "direct_ebb")
         self.assertFalse(result["position_invalidated"])
-        resolution.assert_called_once_with(serial_port)
+        self.assertEqual(resolution.call_count, 2)
         raw.assert_called_once_with(serial_port, "EM,1,1\r")
         manual.assert_not_called()
+        # EM cleared counters; offset re-anchored to pre-EM bed estimate.
+        self.assertAlmostEqual(server.position_offset["x_mm"], 100.0, places=3)
+        self.assertAlmostEqual(server.position_offset["y_mm"], 200.0, places=3)
 
 
 class PlotPositionLifecycleTests(unittest.TestCase):
@@ -544,6 +566,28 @@ class PlotSettingsTests(unittest.TestCase):
         self.assertEqual(job["gradual_ramp_mm"], 4.375)
         self.assertEqual(job["gradual_exit_ramp_mm"], 4.6875)
 
+    def test_custom_gradual_fields_override_profile_catalog(self):
+        job = {"pen_pos_down": 35, "pen_pos_up": 60}
+
+        server.apply_pen_settings_to_job(
+            job,
+            {
+                "pen_pos_down": 30,
+                "pen_pos_up": 60,
+                "pen_profile_id": "staedtler_marsmatic",
+                "gradual_ramp_mm": 6.0,
+                "gradual_exit_ramp_mm": 7.0,
+                "gradual_tail_mm": 0.5,
+                "gradual_segment_mm": 0.4,
+            },
+        )
+
+        self.assertEqual(job["pen_profile_name"], "Staedtler Marsmatic (edited)")
+        self.assertEqual(job["gradual_ramp_mm"], 6.0)
+        self.assertEqual(job["gradual_exit_ramp_mm"], 7.0)
+        self.assertEqual(job["gradual_tail_mm"], 0.5)
+        self.assertEqual(job["gradual_segment_mm"], 0.4)
+
     def test_plotter_pen_uses_direct_ebb_before_axicli(self):
         request = mock.Mock()
         request.client.host = "127.0.0.1"
@@ -758,6 +802,78 @@ class HomePositionTests(unittest.TestCase):
         self.assertEqual(server.current_home_position(), {"x_mm": 0.0, "y_mm": server.BED_HEIGHT_MM})
         self.assertEqual(server.current_software_position(), {"x_mm": 125.0, "y_mm": 300.0})
 
+    def test_calibrate_top_left_enables_motors_and_stamps_origin(self):
+        request = mock.Mock()
+        request.client.host = "127.0.0.1"
+        serial_port = mock.Mock()
+        serial_port.readline.return_value = b"OK\n"
+
+        with server.position_lock:
+            server.position_calibration_enabled = False
+            server.position_bed_calibrated = False
+            server.position_offset.update({"x_mm": 100.0, "y_mm": 200.0})
+            server.position_current = {"x_mm": 50.0, "y_mm": 60.0}
+            old_cal_id = server.position_calibration_id
+
+        with (
+            mock.patch.object(server, "require_hardware_idle"),
+            mock.patch.object(server.serial, "Serial") as serial_cls,
+            mock.patch.object(server, "raw_command", return_value="OK") as raw,
+            mock.patch.object(
+                server,
+                "read_step_position",
+                return_value=(0, 0, {"x_mm": 0.0, "y_mm": 0.0}),
+            ),
+            mock.patch.object(server, "publish_step_position_to_cache"),
+            mock.patch.object(server, "save_position_offset_unlocked"),
+        ):
+            serial_cls.return_value.__enter__.return_value = serial_port
+            result = server.plotter_calibrate_top_left(request, x_plotter_token="test-token")
+
+        raw.assert_called_once_with(serial_port, "EM,1,1\r")
+        serial_port.write.assert_called_once_with(b"CS\r")
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["bed_calibrated"])
+        self.assertTrue(result["calibration_enabled"])
+        self.assertTrue(result["motors_enabled"])
+        self.assertEqual(result["position_estimate"], {"x_mm": 0.0, "y_mm": server.BED_HEIGHT_MM})
+        self.assertEqual(result["home_position"], {"x_mm": 0.0, "y_mm": server.BED_HEIGHT_MM})
+        self.assertEqual(server.position_offset["x_mm"], 0.0)
+        self.assertEqual(server.position_offset["y_mm"], server.BED_HEIGHT_MM)
+        self.assertTrue(server.position_bed_calibrated)
+        self.assertTrue(server.position_calibration_enabled)
+        self.assertNotEqual(server.position_calibration_id, old_cal_id)
+
+    def test_overlay_prefers_step_counter_over_stale_software_cursor(self):
+        with server.position_lock:
+            server.position_offset.update({"x_mm": 0.0, "y_mm": 914.4})
+            server.position_bed_calibrated = True
+            server.position_current = {"x_mm": 181.0, "y_mm": 780.0}
+
+        state = server.overlay_live_hardware_fields(
+            {
+                "raw_position_estimate": {"x_mm": 0.0, "y_mm": 0.0},
+            }
+        )
+        # Live QS at origin + TL offset → (0, 914.4), not the stale software cursor.
+        self.assertEqual(state["position_source"], "step_counter")
+        self.assertAlmostEqual(state["position_estimate"]["x_mm"], 0.0, places=3)
+        self.assertAlmostEqual(state["position_estimate"]["y_mm"], 914.4, places=3)
+        self.assertEqual(state["software_position_estimate"], {"x_mm": 181.0, "y_mm": 780.0})
+
+    def test_reconcile_software_position_from_raw_pulls_cursor_to_steps(self):
+        with server.position_lock:
+            server.position_offset.update({"x_mm": 0.0, "y_mm": 914.4})
+            server.position_bed_calibrated = True
+            server.position_current = {"x_mm": 181.0, "y_mm": 780.0}
+
+        result = server.reconcile_software_position_from_raw({"x_mm": 10.0, "y_mm": -20.0})
+        # bed = (-raw_y, -raw_x) + offset = (20, -10) + (0, 914.4)
+        self.assertAlmostEqual(result["x_mm"], 20.0, places=3)
+        self.assertAlmostEqual(result["y_mm"], 904.4, places=3)
+        self.assertEqual(server.current_software_position()["x_mm"], result["x_mm"])
+        self.assertEqual(server.current_software_position()["y_mm"], result["y_mm"])
+
     def test_disabling_position_calibration_requires_acknowledgement(self):
         request = mock.Mock()
         request.client.host = "127.0.0.1"
@@ -842,6 +958,9 @@ class HomePositionTests(unittest.TestCase):
             server.position_offset.update({"x_mm": 0.0, "y_mm": 0.0})
             server.position_current = None
 
+        # bed -2 X → raw (0, +2); after move QS raw reflects that.
+        after_steps = server.xy_mm_to_steps(0.0, 2.0)
+        after_raw = {"x_mm": 0.0, "y_mm": 2.0}
         with (
             mock.patch.object(server, "require_hardware_idle"),
             mock.patch.object(server.serial, "Serial") as serial_cls,
@@ -850,13 +969,16 @@ class HomePositionTests(unittest.TestCase):
                 server,
                 "read_step_position",
                 side_effect=[
-                    (0, 0, {"x_mm": 0.0, "y_mm": 0.0}),
-                    (0, 0, {"x_mm": 0.0, "y_mm": 2.0}),
+                    (0, 0, {"x_mm": 0.0, "y_mm": 0.0}),  # jog start
+                    (0, 0, {"x_mm": 0.0, "y_mm": 0.0}),  # SM pre-check
+                    (*after_steps, after_raw),  # SM post-check
+                    (*after_steps, after_raw),  # final publish read
                 ],
             ),
             mock.patch.object(server, "raw_command", return_value="OK") as command,
             mock.patch.object(server, "wait_for_motion_idle"),
             mock.patch.object(server, "save_position_offset_unlocked"),
+            mock.patch.object(server, "publish_step_position_to_cache") as publish,
         ):
             serial_cls.return_value.__enter__.return_value = serial_port
             result = server.plotter_jog(
@@ -867,6 +989,8 @@ class HomePositionTests(unittest.TestCase):
 
         self.assertEqual(result["position_estimate"], {"x_mm": -2.0, "y_mm": 0.0})
         command.assert_called_once()
+        self.assertIn("SM,", command.call_args.args[1])
+        publish.assert_called_once()
 
     def test_pending_calibration_allows_unrestricted_relative_position(self):
         with server.position_lock:
@@ -917,6 +1041,73 @@ class HomePositionTests(unittest.TestCase):
         self.assertEqual(move.call_args.args[1], {"x_mm": 10.0, "y_mm": 20.0})
         pen.assert_not_called()
         subprocess_run.assert_not_called()
+
+    def test_checked_return_home_includes_home_and_position_for_ui(self):
+        """Browser Home must return enough for the @ marker to snap immediately."""
+        with server.position_lock:
+            server.set_home_position_unlocked(0, 914.4)
+            server.set_current_position_unlocked(120, 400)
+
+        with (
+            mock.patch.object(server, "require_hardware_idle"),
+            mock.patch.object(server.serial, "Serial") as serial_cls,
+            mock.patch.object(server, "require_cached_high_resolution_motors"),
+            mock.patch.object(server, "serial_query", return_value=("1", "OK")),
+            mock.patch.object(
+                server,
+                "_move_to_bed_target_on_port_locked",
+                return_value={"x_mm": 0.0, "y_mm": 914.4},
+            ),
+            mock.patch.object(server, "mark_manual_hardware_priority"),
+        ):
+            serial_cls.return_value.__enter__.return_value = object()
+            result = server.checked_return_home()
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["position_estimate"], {"x_mm": 0.0, "y_mm": 914.4})
+        self.assertEqual(result["home_position"], {"x_mm": 0.0, "y_mm": 914.4})
+        self.assertEqual(result["home_error_mm"], 0.0)
+
+    def test_bed_target_move_publishes_step_position_to_telemetry_cache(self):
+        """Home/align moves must update the step cache or /plotter/state freezes @."""
+        port = object()
+        raw_after = {"x_mm": -50.0, "y_mm": -100.0}
+        published = {}
+
+        def fake_move(port_arg, target, **kwargs):
+            self.assertIs(port_arg, port)
+            return kwargs["update_position"](11, 22, raw_after)
+
+        with (
+            mock.patch.object(server, "read_step_position", return_value=(0, 0, {"x_mm": 0.0, "y_mm": 0.0})),
+            mock.patch.object(
+                server,
+                "current_position_estimate",
+                side_effect=lambda raw: (
+                    {"x_mm": 10.0, "y_mm": 20.0}
+                    if raw == {"x_mm": 0.0, "y_mm": 0.0}
+                    else {"x_mm": 60.0, "y_mm": 120.0}
+                ),
+            ),
+            mock.patch.object(server.hardware, "move_to_bed_target_on_port", side_effect=fake_move),
+            mock.patch.object(
+                server,
+                "publish_step_position_to_cache",
+                side_effect=lambda a1, a2, raw: published.update(axis_1=a1, axis_2=a2, raw=raw),
+            ),
+        ):
+            with server.position_lock:
+                server.position_offset = {"x_mm": 0.0, "y_mm": 0.0}
+                server.set_current_position_unlocked(10, 20)
+            actual = server._move_to_bed_target_on_port_locked(
+                port,
+                {"x_mm": 60.0, "y_mm": 120.0},
+                speed_mm_s=50.0,
+            )
+
+        self.assertEqual(actual, {"x_mm": 60.0, "y_mm": 120.0})
+        self.assertEqual(published, {"axis_1": 11, "axis_2": 22, "raw": raw_after})
+        self.assertEqual(server.current_software_position(), {"x_mm": 60.0, "y_mm": 120.0})
 
     def test_return_home_raises_pen_directly_when_needed(self):
         with server.position_lock:
@@ -994,6 +1185,24 @@ class CancellationTests(unittest.TestCase):
             {
                 "active-job": {"id": "active-job", "status": "waiting_for_operator"},
                 "queued-job": {"id": "queued-job", "status": "queued"},
+                "paused-job": {
+                    "id": "paused-job",
+                    "status": "paused",
+                    "paused_layer": 1,
+                },
+            }
+        )
+
+    def tearDown(self):
+        server.jobs.clear()
+        server.operator_event.clear()
+        server.operator_prompt.update(
+            {
+                "active": False,
+                "job_id": None,
+                "message": None,
+                "action": None,
+                "created_at": None,
             }
         )
 
@@ -1004,6 +1213,45 @@ class CancellationTests(unittest.TestCase):
     def test_cancelling_prompt_owner_releases_wait(self):
         server.cancel_job("active-job", "test-token")
         self.assertTrue(server.operator_event.is_set())
+
+    def test_cancelling_queued_job_does_not_attempt_home(self):
+        with mock.patch.object(server, "checked_return_home") as home:
+            result = server.cancel_job("queued-job", "test-token")
+
+        self.assertEqual(result["status"], "cancelled")
+        self.assertNotIn("home", result)
+        home.assert_not_called()
+        self.assertEqual(server.jobs["queued-job"]["status"], "cancelled")
+
+    def test_cancelling_paused_job_returns_home(self):
+        home_payload = {
+            "ok": True,
+            "position_estimate": {"x_mm": 1.0, "y_mm": 2.0},
+            "home_error_mm": 0.0,
+        }
+        with mock.patch.object(server, "checked_return_home", return_value=home_payload) as home:
+            result = server.cancel_job("paused-job", "test-token")
+
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(server.jobs["paused-job"]["status"], "cancelled")
+        home.assert_called_once_with()
+        self.assertTrue(result["home"]["ok"])
+        self.assertTrue(result["home"]["attempted"])
+        self.assertEqual(result["home"]["prior_status"], "paused")
+        self.assertEqual(result["home"]["reason"], "cancel_paused_job")
+
+    def test_cancelling_paused_job_still_cancels_if_home_fails(self):
+        with mock.patch.object(
+            server,
+            "checked_return_home",
+            side_effect=HTTPException(status_code=500, detail="motors off"),
+        ):
+            result = server.cancel_job("paused-job", "test-token")
+
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(server.jobs["paused-job"]["status"], "cancelled")
+        self.assertFalse(result["home"]["ok"])
+        self.assertEqual(result["home"]["error"], "motors off")
 
 
 class OperatorPromptTests(unittest.TestCase):
@@ -1126,7 +1374,14 @@ class JobClearTests(unittest.TestCase):
             }
             server.state_store.save_job(jobs_dir, "old-job", job)
 
-            with mock.patch.object(server, "JOBS_DIR", jobs_dir):
+            with (
+                mock.patch.object(server, "JOBS_DIR", jobs_dir),
+                mock.patch.object(
+                    server,
+                    "checked_return_home",
+                    return_value={"ok": True, "position_estimate": {"x_mm": 0, "y_mm": 0}},
+                ) as home,
+            ):
                 server.jobs.clear()
                 server.jobs["old-job"] = dict(job)
 
@@ -1140,7 +1395,26 @@ class JobClearTests(unittest.TestCase):
                 self.assertNotIn("old-job", server.jobs)
                 self.assertFalse(server.state_store.job_meta_path(jobs_dir, "old-job").exists())
                 self.assertTrue(artifact.exists())
+                home.assert_called_once_with()
+                self.assertTrue(result["home"]["ok"])
+                self.assertEqual(result["home"]["reason"], "delete_paused_job")
 
+        server.jobs.clear()
+
+    def test_delete_done_job_does_not_attempt_home(self):
+        server.jobs.clear()
+        server.jobs["done-job"] = {"id": "done-job", "status": "done"}
+
+        with mock.patch.object(server, "checked_return_home") as home:
+            result = server.delete_job(
+                "done-job",
+                {"keep_files": True},
+                x_plotter_token="test-token",
+            )
+
+        self.assertEqual(result["removed"], {"id": "done-job", "status": "done"})
+        self.assertNotIn("home", result)
+        home.assert_not_called()
         server.jobs.clear()
 
     def test_delete_single_queued_job_is_blocked(self):
@@ -1171,12 +1445,21 @@ class JobClearTests(unittest.TestCase):
             }
             server.state_store.save_job(jobs_dir, "old-job", job)
 
-            with mock.patch.object(server, "JOBS_DIR", jobs_dir):
+            with (
+                mock.patch.object(server, "JOBS_DIR", jobs_dir),
+                mock.patch.object(
+                    server,
+                    "checked_return_home",
+                    return_value={"ok": True, "position_estimate": {"x_mm": 0, "y_mm": 0}},
+                ) as home,
+            ):
                 server.jobs.clear()
                 server.jobs["old-job"] = dict(job)
 
                 result = server.clear_jobs({"keep_files": True}, x_plotter_token="test-token")
                 self.assertEqual(result["removed"], [{"id": "old-job", "status": "paused"}])
+                home.assert_called_once_with()
+                self.assertTrue(result["home"]["ok"])
                 self.assertNotIn("old-job", server.jobs)
                 self.assertFalse(server.state_store.job_meta_path(jobs_dir, "old-job").exists())
                 self.assertTrue(artifact.exists())
@@ -1343,6 +1626,139 @@ class InkDipGeometryTests(unittest.TestCase):
         self.assertEqual(estimate["checkpoint_after_strokes"], [])
         self.assertEqual(estimate["estimated_dip_count_per_layer"], 1)
         self.assertGreater(estimate["longest_stroke_time_s"], estimate["interval_s"])
+
+    def test_split_polylines_to_max_length_cuts_long_stroke(self):
+        strokes = [[(0.0, 0.0), (100.0, 0.0)]]
+        pieces = ink_dip.split_polylines_to_max_length(strokes, 30.0)
+
+        self.assertEqual(len(pieces), 4)
+        self.assertAlmostEqual(ink_dip.polyline_length(pieces[0]), 30.0, places=6)
+        self.assertAlmostEqual(ink_dip.polyline_length(pieces[-1]), 10.0, places=6)
+        # End of one piece is start of the next (shared split vertex).
+        self.assertEqual(pieces[0][-1], pieces[1][0])
+        self.assertAlmostEqual(pieces[-1][-1][0], 100.0, places=6)
+
+    def test_break_long_strokes_schedules_dips_inside_original_stroke(self):
+        # One 417 mm stroke would take ~13.9 s at 30 mm/s; with break mode and a 2 s
+        # interval it must be split so checkpoints exist before the final piece.
+        strokes = [[(0.0, 0.0), (417.0, 0.0)]]
+        protected = ink_dip.estimate_checkpoint_schedule(
+            strokes,
+            speed_pendown=50,
+            interval_s=2.0,
+            max_effective_speed_mm_s=30.0,
+            stroke_overhead_s=0.5,
+            break_long_strokes=False,
+        )
+        broken = ink_dip.estimate_checkpoint_schedule(
+            strokes,
+            speed_pendown=50,
+            interval_s=2.0,
+            max_effective_speed_mm_s=30.0,
+            stroke_overhead_s=0.5,
+            break_long_strokes=True,
+        )
+
+        self.assertEqual(protected["checkpoint_after_strokes"], [])
+        self.assertGreater(protected["longest_stroke_time_s"], 2.0)
+        self.assertTrue(broken["break_long_strokes"])
+        self.assertGreater(broken["split_stroke_count"], 0)
+        self.assertGreaterEqual(len(broken["checkpoint_after_strokes"]), 1)
+        self.assertLessEqual(broken["longest_stroke_length_mm"], 30.0 * 2.0 + 1e-6)
+        self.assertIsNotNone(broken["polylines"])
+        self.assertEqual(len(broken["polylines"]), broken["stroke_count"])
+
+    def test_rewrite_digest_polylines_round_trips_split_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "digest.svg"
+            target = Path(directory) / "split.svg"
+            source.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">'
+                '<g inkscape:label="Layer 1"><polyline points="0,0 10,0"/></g></svg>',
+                encoding="utf-8",
+            )
+            polylines = [
+                [(0.0, 0.0), (50.8, 0.0)],
+                [(50.8, 0.0), (101.6, 0.0)],
+            ]
+            count = ink_dip.rewrite_digest_polylines(source, target, polylines)
+            self.assertEqual(count, 2)
+            self.assertEqual(ink_dip.parse_plob_polylines(target), polylines)
+
+    def test_plotdata_round_trip_preserves_resume_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "progress.svg"
+            path.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<g><polyline points="0,0 1,0"/></g></svg>',
+                encoding="utf-8",
+            )
+            plotdata = {
+                "application": "axidraw",
+                "model": "1",
+                "plob_version": "1",
+                "layer": "-1",
+                "pause_dist": "123456",
+                "pause_ref": "123456",
+                "last_x": "10.5",
+                "last_y": "20.25",
+                "rand_seed": "1",
+                "row": "0",
+            }
+            ink_dip.apply_plotdata(path, plotdata)
+            self.assertEqual(ink_dip.read_plotdata(path)["pause_dist"], "123456")
+            self.assertEqual(ink_dip.read_plotdata(path)["last_x"], "10.5")
+
+    def test_reprepare_auto_dip_layer_preserves_progress_plotdata(self):
+        try:
+            from server import plot_execution
+        except ImportError:
+            import plot_execution
+
+        with tempfile.TemporaryDirectory() as directory:
+            digest = Path(directory) / "plot_digest.svg"
+            progress = Path(directory) / "progress.svg"
+            digest.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">'
+                '<g inkscape:label="Layer 1">'
+                '<polyline points="0,0 1,0"/>'
+                '<polyline points="1,0 2,0"/>'
+                '<polyline points="2,0 3,0"/>'
+                '<polyline points="3,0 4,0"/>'
+                "</g></svg>",
+                encoding="utf-8",
+            )
+            progress.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">'
+                '<g inkscape:label="Layer 1"><polyline points="0,0 1,0"/></g>'
+                '<plotdata application="axidraw" model="1" plob_version="1" layer="-1" '
+                'pause_dist="999" pause_ref="999" last_x="1.0" last_y="2.0" rand_seed="1" row="0"/>'
+                "</svg>",
+                encoding="utf-8",
+            )
+            layer = {
+                "index": 1,
+                "plot_digest_svg": str(digest),
+                "progress_svg": str(progress),
+            }
+            schedule = plot_execution.reprepare_auto_dip_layer_schedule(
+                layer,
+                speed_pendown=10,
+                interval_s=0.5,
+                break_long_strokes=False,
+                preserve_progress=True,
+            )
+            self.assertIn("checkpoint_after_strokes", schedule)
+            self.assertTrue(Path(layer["plot_svg"]).is_file())
+            resume = ink_dip.read_plotdata(progress)
+            self.assertIsNotNone(resume)
+            self.assertEqual(resume["pause_dist"], "999")
+            self.assertEqual(resume["last_x"], "1.0")
+            # Progress should now use the rebuilt multi-stroke checkpoint layout.
+            self.assertGreaterEqual(len(ink_dip.parse_plob_polylines(progress)), 4)
 
     def test_detects_pen_down_keepout_collision(self):
         collision = ink_dip.find_keepout_collision(
@@ -1644,6 +2060,24 @@ class InkWellSettingsTests(unittest.TestCase):
         }
 
         with self.assertRaisesRegex(ValueError, "fit inside"):
+            server.validate_ink_well_settings(settings)
+
+    def test_rejects_dip_circles_that_leave_the_bed(self):
+        settings = {
+            "installed": False,
+            "centre": {"x_mm": 100.0, "y_mm": 912.0},  # only 2.4 mm from top edge
+            "radius_mm": 25.0,
+            "clearance_pos": 80,
+            "dip_pos": 20,
+            "dwell_ms": 1000,
+            "drip_dwell_ms": 0,
+            "travel_speed_mm_s": 120,
+            "dip_circle_count": 3,
+            "dip_circle_diameter_mm": 10.0,  # needs 5 mm edge clearance
+            "test_passed": False,
+        }
+
+        with self.assertRaisesRegex(ValueError, "clearance from every bed edge"):
             server.validate_ink_well_settings(settings)
 
     def test_layer_analysis_rejects_keepout_collision(self):
@@ -2133,10 +2567,25 @@ class AutoDipExecutionTests(unittest.TestCase):
             "status": "paused",
             "auto_dip_enabled": True,
             "dip_interval_s": 60,
+            "break_long_strokes": False,
+            "speed_pendown": 20,
+            "paused_layer": 1,
+            "layers": [
+                {
+                    "index": 1,
+                    "name": "Layer 1",
+                    "plot_digest_svg": "/tmp/missing-digest.svg",
+                    "progress_svg": "/tmp/missing-progress.svg",
+                }
+            ],
         }
         server.jobs[job["id"]] = job
 
-        with mock.patch.object(server, "save_job_unlocked"):
+        with (
+            mock.patch.object(server, "reprepare_auto_dip_layer_schedule") as reprepare,
+            mock.patch.object(server, "save_job_unlocked"),
+        ):
+            reprepare.return_value = {"checkpoint_after_strokes": [2, 4]}
             result = server.update_job_dip_interval(
                 job["id"],
                 {"dip_interval_s": 30},
@@ -2145,7 +2594,13 @@ class AutoDipExecutionTests(unittest.TestCase):
 
         self.assertEqual(result["dip_interval_s"], 30.0)
         self.assertEqual(job["dip_interval_s"], 30.0)
-        self.assertIn("Existing prepared checkpoints are unchanged", job["operator_message"])
+        self.assertIn("rebuilt", job["operator_message"].lower())
+        reprepare.assert_called_once()
+        kwargs = reprepare.call_args.kwargs
+        self.assertEqual(kwargs["interval_s"], 30.0)
+        self.assertTrue(kwargs["preserve_progress"])
+        self.assertFalse(kwargs["break_long_strokes"])
+        server.jobs.pop(job["id"], None)
 
     def test_enables_auto_dip_for_queued_job_before_start(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -2250,7 +2705,12 @@ class AutoDipExecutionTests(unittest.TestCase):
             )
 
         self.assertTrue(result["ok"])
-        configure.assert_called_once_with(job, enabled=True, dip_interval_s=45)
+        configure.assert_called_once_with(
+            job,
+            enabled=True,
+            dip_interval_s=45,
+            break_long_strokes=False,
+        )
         save_job.assert_called_once_with(job["id"])
         release.assert_called_once()
         server.jobs.pop(job["id"], None)
@@ -2291,7 +2751,12 @@ class AutoDipExecutionTests(unittest.TestCase):
                 {"auto_dip_enabled": False, "dip_interval_s": 45},
             )
 
-        configure.assert_called_once_with(job, enabled=False, dip_interval_s=45)
+        configure.assert_called_once_with(
+            job,
+            enabled=False,
+            dip_interval_s=45,
+            break_long_strokes=False,
+        )
         server.jobs.pop(job["id"], None)
         with server.operator_lock:
             server.operator_prompt = {
@@ -2332,7 +2797,12 @@ class AutoDipExecutionTests(unittest.TestCase):
         ):
             server.operator_continue(request, {})
 
-        configure.assert_called_once_with(job, enabled=False, dip_interval_s=None)
+        configure.assert_called_once_with(
+            job,
+            enabled=False,
+            dip_interval_s=None,
+            break_long_strokes=False,
+        )
         server.jobs.pop(job["id"], None)
         with server.operator_lock:
             server.operator_prompt = {

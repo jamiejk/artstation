@@ -65,4 +65,17 @@ def read_job_meta(path: Path) -> tuple[str, dict]:
 def log_tail(path: Path, max_chars: int = 4000) -> str:
     if not path.exists():
         return ""
-    return path.read_text(encoding="utf-8", errors="replace")[-max_chars:]
+    try:
+        size = path.stat().st_size
+        if size == 0:
+            return ""
+        # Read only the tail of the file to avoid loading multi-MB logs.
+        # Over-read slightly to account for multi-byte UTF-8 characters.
+        read_bytes = min(size, max_chars * 4 + 256)
+        with path.open("rb") as fh:
+            fh.seek(max(0, size - read_bytes))
+            raw = fh.read()
+        text = raw.decode("utf-8", errors="replace")
+        return text[-max_chars:]
+    except OSError:
+        return ""
