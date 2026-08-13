@@ -74,6 +74,38 @@ class PenCalibrationGeometryTests(unittest.TestCase):
         self.assertIn("max lower", text.lower())
 
 
+class PenSetupEvaluationTests(unittest.TestCase):
+    def test_good_mid_band_contact(self):
+        result = pen_calibration.evaluate_pen_z_setup(pen_up=100, pen_down=60, contact=65)
+        self.assertEqual(result["grade"], "good")
+        self.assertTrue(result["ok"])
+        self.assertGreaterEqual(result["span"], pen_calibration.RECOMMENDED_SPAN_FOR_GRADUAL)
+
+    def test_contact_too_high_means_pen_mounted_low(self):
+        result = pen_calibration.evaluate_pen_z_setup(pen_up=100, pen_down=90, contact=92)
+        self.assertEqual(result["grade"], "poor")
+        self.assertIn("too low", result["mount_hint"].lower())
+
+    def test_contact_too_low_means_pen_mounted_high(self):
+        result = pen_calibration.evaluate_pen_z_setup(pen_up=100, pen_down=15, contact=20)
+        self.assertEqual(result["grade"], "poor")
+        self.assertIn("too high", result["mount_hint"].lower())
+
+    def test_finalize_applies_default_press_and_pause(self):
+        finalized = pen_calibration.finalize_pen_setup_heights(pen_up=100, contact=70)
+        self.assertEqual(finalized["pen_pos_up"], 100)
+        self.assertEqual(finalized["pen_pos_down"], 70 - pen_calibration.DEFAULT_PRESS_BELOW_CONTACT)
+        self.assertEqual(
+            finalized["pause_clearance_pos"],
+            finalized["pen_pos_down"] + pen_calibration.PAUSE_CLEARANCE_ABOVE_DOWN,
+        )
+        self.assertEqual(finalized["evaluation"]["grade"], "good")
+
+    def test_finalize_rejects_contact_at_or_above_top(self):
+        with self.assertRaises(ValueError):
+            pen_calibration.finalize_pen_setup_heights(pen_up=100, contact=100)
+
+
 class PenCalibrationEndpointTests(unittest.TestCase):
     def setUp(self):
         with server.position_lock:
@@ -139,12 +171,9 @@ class PenCalibrationEndpointTests(unittest.TestCase):
                 )
         self.assertEqual(ctx.exception.status_code, 400)
 
-    def test_plotter_pen_seat_goes_to_lower_plus_offset(self):
+    def test_plotter_pen_go_height_moves_to_top(self):
         request = mock.Mock()
         request.client.host = "127.0.0.1"
-        with server.pen_settings_lock:
-            server.pen_settings["pen_pos_up"] = 100
-            server.pen_settings["pen_pos_down"] = 80
         serial_port = object()
         with (
             mock.patch.object(server, "require_hardware_idle"),
@@ -153,26 +182,33 @@ class PenCalibrationEndpointTests(unittest.TestCase):
             mock.patch.object(
                 server.hardware,
                 "run_pen_to_height_on_port",
-                return_value={"ok": True, "method": "direct_ebb_absolute", "height": 85, "pwm": 20000, "delay_ms": 80},
+                return_value={"ok": True, "method": "direct_ebb_absolute", "height": 100, "pwm": 30000, "delay_ms": 80},
             ) as height_fn,
         ):
             serial_cls.return_value.__enter__.return_value = serial_port
-            result = server.plotter_pen_seat(request, {}, x_plotter_token="test-token")
+            result = server.plotter_pen_go_height(
+                request,
+                {"top": True},
+                x_plotter_token="test-token",
+            )
         self.assertTrue(result["ok"])
-        self.assertEqual(result["seat_height"], 85.0)
-        self.assertEqual(height_fn.call_args.kwargs["height"], 85.0)
+        self.assertEqual(result["height"], 100.0)
+        self.assertEqual(height_fn.call_args.kwargs["height"], 100.0)
 
-    def test_plotter_pen_seat_requires_lift_above_lower(self):
+    def test_plotter_pen_setup_commit_saves_heights(self):
         request = mock.Mock()
         request.client.host = "127.0.0.1"
-        with mock.patch.object(server, "require_hardware_idle"):
-            with self.assertRaises(HTTPException) as ctx:
-                server.plotter_pen_seat(
-                    request,
-                    {"pen_pos_up": 70, "pen_pos_down": 80},
-                    x_plotter_token="test-token",
-                )
-        self.assertEqual(ctx.exception.status_code, 400)
+        with mock.patch.object(server, "save_pen_settings_unlocked"):
+            result = server.plotter_pen_setup_commit(
+                request,
+                {"pen_pos_up": 100, "contact": 70, "pen_pos_down": 65},
+                x_plotter_token="test-token",
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["pen_settings"]["pen_pos_up"], 100)
+        self.assertEqual(result["pen_settings"]["pen_pos_down"], 65)
+        self.assertEqual(result["evaluation"]["grade"], "good")
+        self.assertIn("saved", result["message"].lower())
 
     def test_plotter_pen_jog_steps_absolute_height(self):
         request = mock.Mock()

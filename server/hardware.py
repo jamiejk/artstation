@@ -42,6 +42,34 @@ def xy_mm_to_steps(x_mm: float, y_mm: float) -> tuple[int, int]:
     return axis_1, axis_2
 
 
+# EBB absolute maximum is 25 steps/ms; AxiDraw uses a slightly conservative cap so
+# over-rate SM commands are not ignored (which loses position control).
+EBB_MAX_STEP_RATE_PER_MS = 24.995
+
+
+def plan_sm_duration_ms(
+    axis_1: int,
+    axis_2: int,
+    *,
+    distance_mm: float,
+    speed_mm_s: float,
+    min_duration_ms: int = 40,
+) -> int:
+    """Duration for an SM move at the requested bed speed without exceeding EBB step rate.
+
+    Diagonal moves drive one native motor harder than axis-aligned travel of the
+    same bed length. Planning only from bed distance can therefore overspeed
+    that motor on diagonals; clamp duration so max(|steps|)/ms stays safe.
+    """
+    speed = max(float(speed_mm_s), 1e-6)
+    duration_ms = max(int(min_duration_ms), int(round(max(0.0, float(distance_mm)) / speed * 1000)))
+    max_steps = max(abs(int(axis_1)), abs(int(axis_2)))
+    if max_steps > 0:
+        min_ms_for_rate = int(math.ceil(max_steps / EBB_MAX_STEP_RATE_PER_MS))
+        duration_ms = max(duration_ms, min_ms_for_rate)
+    return duration_ms
+
+
 def raw_command(port: serial.Serial, command: str) -> str:
     port.write(command.encode("ascii"))
     return port.readline().decode("ascii", errors="replace").strip()
@@ -88,9 +116,14 @@ def wait_for_motion_idle(port: serial.Serial, timeout_s: float) -> None:
 
 def read_step_position(port: serial.Serial) -> tuple[int, int, dict]:
     steps, _ = serial_query(port, "QS\r")
-    axis_1_text, axis_2_text = steps.split(",", 1)
-    axis_1 = int(axis_1_text)
-    axis_2 = int(axis_2_text)
+    try:
+        axis_1_text, axis_2_text = steps.split(",", 1)
+        axis_1 = int(axis_1_text)
+        axis_2 = int(axis_2_text)
+    except (ValueError, AttributeError) as exc:
+        raise RuntimeError(
+            f"Unexpected QS response from EBB (expected 'int,int'): {steps!r}"
+        ) from exc
     return axis_1, axis_2, steps_to_xy_mm(axis_1, axis_2)
 
 
@@ -304,21 +337,45 @@ def move_to_bed_target_on_port(
     delta_y = target_y - current_position["y_mm"]
     distance = math.hypot(delta_x, delta_y)
     if distance < 0.001:
-        _axis_1_after, _axis_2_after, raw_after = read_step_position(port)
-        return update_position(raw_after)
+        a1_after, a2_after, raw_after = read_step_position(port)
+        return update_position(a1_after, a2_after, raw_after)
 
-    raw_delta = bed_delta_to_raw_delta(delta_x, delta_y)
-    axis_1_delta, axis_2_delta = xy_mm_to_steps(raw_delta["x_mm"], raw_delta["y_mm"])
-    duration_ms = max(40, int(round(distance / speed_mm_s * 1000)))
     if log is not None:
         log.write(
             f"Move from ({current_position['x_mm']:.3f}, {current_position['y_mm']:.3f}) to "
             f"({target_x:.3f}, {target_y:.3f}) at {speed_mm_s:.1f} mm/s\n"
         )
         log.flush()
+
+    # Single SM including true diagonals. Duration is clamped to the EBB max
+    # step rate so long combined moves stay within firmware limits.
+    raw_delta = bed_delta_to_raw_delta(delta_x, delta_y)
+    axis_1_delta, axis_2_delta = xy_mm_to_steps(raw_delta["x_mm"], raw_delta["y_mm"])
+    duration_ms = plan_sm_duration_ms(
+        axis_1_delta,
+        axis_2_delta,
+        distance_mm=distance,
+        speed_mm_s=speed_mm_s,
+    )
+    a1_before, a2_before, _raw_before = read_step_position(port)
     response = raw_command(port, f"SM,{duration_ms},{axis_1_delta},{axis_2_delta}\r")
     if not response.startswith("OK"):
         raise RuntimeError(f"EBB move failed: {response!r}")
     wait_for_motion_idle(port, max(2.0, duration_ms / 1000.0 + 1.0))
-    _axis_1_after, _axis_2_after, raw_after = read_step_position(port)
-    return update_position(raw_after)
+    a1_after, a2_after, raw_after = read_step_position(port)
+    if max(abs(axis_1_delta), abs(axis_2_delta)) >= 80:
+        d1 = a1_after - a1_before
+        d2 = a2_after - a2_before
+        if d1 == 0 and d2 == 0:
+            raise RuntimeError(
+                "EBB accepted SM but step counters did not change "
+                f"(commanded steps {axis_1_delta},{axis_2_delta} over {duration_ms} ms)"
+            )
+        tol = max(40, int(0.05 * max(abs(axis_1_delta), abs(axis_2_delta))))
+        if abs(d1 - axis_1_delta) > tol or abs(d2 - axis_2_delta) > tol:
+            raise RuntimeError(
+                "EBB move step mismatch: "
+                f"commanded ({axis_1_delta}, {axis_2_delta}), "
+                f"observed ({d1}, {d2}), tol={tol}"
+            )
+    return update_position(a1_after, a2_after, raw_after)

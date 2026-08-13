@@ -1,15 +1,12 @@
-"""Pen-height calibration plot geometry.
+"""Pen-height calibration helpers.
 
-Two checks from the current head position:
+1. **Setup evaluation** — pure checks used by the guided pen-setup wizard so the
+   operator mounts with enough map headroom for gradual stroke entry/exit.
 
-1. **Contact dots** — taps stepped through the *working* range between max lift
-   and max lower (plus a little deeper). Heights are absolute map units derived
-   from the operator's Set Max Lift / Set Max Lower values, not a fixed 50–100 ladder.
+2. **Test-strip geometry** — contact dots + clearance dashes from the current
+   head position (executed by ``server.py``).
 
-2. **Clearance dashes** — short strokes at max lower with pen-up travel at max
-   lift so the operator can see drag trails if lift is too low.
-
-Execution stays in ``server.py``; this module stays free of serial I/O.
+This module stays free of serial I/O.
 """
 
 from __future__ import annotations
@@ -32,6 +29,192 @@ DEFAULT_CONTACT_STEP = 2
 DEFAULT_CONTACT_EXTRA_DEEP = 3
 # Vertical gap between the contact-dot row and the clearance strip.
 DEFAULT_SECTION_GAP_MM = 10.0
+
+# --- Guided setup (map units: 0 = deepest, 100 = highest) ---
+# Absolute top used for mounting / transit lift.
+SETUP_TOP_HEIGHT = 100
+# Minimum pen_up − pen_down for gradual ramps to have meaningful travel.
+MIN_SPAN_FOR_GRADUAL = 15
+# Comfortable span so soft-in/out can change contact over several mm of XY.
+RECOMMENDED_SPAN_FOR_GRADUAL = 25
+# First-contact sweet band when pen_up is at the top: room to lift above paper
+# and room to press deeper for line weight.
+CONTACT_SWEET_MIN = 50
+CONTACT_SWEET_MAX = 78
+# Optional default press below first contact (firmer drawing line).
+DEFAULT_PRESS_BELOW_CONTACT = 3
+# Map units of lift above pen_down used for pause clearance when possible.
+PAUSE_CLEARANCE_ABOVE_DOWN = 15
+
+
+def evaluate_pen_z_setup(
+    *,
+    pen_up: int,
+    pen_down: int,
+    contact: int | None = None,
+) -> dict:
+    """Assess whether saved heights leave enough Z for gradual stroke motion.
+
+    Mounting tips:
+    - Contact too *high* on the map (near 100) means the pen is too low on the
+      holder — almost touching when Z is still raised; little clear-air travel.
+    - Contact too *low* on the map (near 0) means the pen is too high/short —
+      you nearly bottom the servo before the nib reaches paper; little press room.
+    """
+    pen_up = int(pen_up)
+    pen_down = int(pen_down)
+    contact_h = int(contact) if contact is not None else None
+    warnings: list[str] = []
+    mount_hint = ""
+    grade = "good"
+
+    if not 0 <= pen_down < pen_up <= 100:
+        return {
+            "ok": False,
+            "grade": "invalid",
+            "span": pen_up - pen_down,
+            "pen_up": pen_up,
+            "pen_down": pen_down,
+            "contact": contact_h,
+            "lift_above_down": None,
+            "press_below_contact": None,
+            "mount_hint": "Pen up must be higher than pen down on the 0–100 map.",
+            "gradual_hint": "Fix heights before relying on soft entry/exit.",
+            "warnings": ["pen_up must be greater than pen_down"],
+        }
+
+    span = pen_up - pen_down
+    lift_above_down = span
+    press_below_contact = None
+    if contact_h is not None:
+        press_below_contact = contact_h - pen_down
+
+    if contact_h is not None:
+        if contact_h > CONTACT_SWEET_MAX:
+            grade = "poor"
+            mount_hint = (
+                f"First contact at map {contact_h} is high (near the top). "
+                "The pen is mounted too low / sticks out too far. Loosen the clamp, "
+                "slide the pen a little higher (retract toward the holder), retighten, "
+                f"and re-find contact so it lands near {CONTACT_SWEET_MIN}–{CONTACT_SWEET_MAX}."
+            )
+            warnings.append("contact_too_high_pen_mounted_low")
+        elif contact_h < CONTACT_SWEET_MIN:
+            grade = "poor"
+            mount_hint = (
+                f"First contact at map {contact_h} is low (near the floor). "
+                "The pen is mounted too high / too short. Slide the pen lower in the "
+                "holder so the nib reaches paper earlier while Z still has press room "
+                f"below, targeting contact near {CONTACT_SWEET_MIN}–{CONTACT_SWEET_MAX}."
+            )
+            warnings.append("contact_too_low_pen_mounted_high")
+        else:
+            mount_hint = (
+                f"First contact at map {contact_h} is in the good band "
+                f"({CONTACT_SWEET_MIN}–{CONTACT_SWEET_MAX}) for gradual Z travel."
+            )
+
+    if span < MIN_SPAN_FOR_GRADUAL:
+        grade = "poor"
+        warnings.append("span_too_small")
+        gradual_hint = (
+            f"Only {span} map units between pen up ({pen_up}) and pen down ({pen_down}). "
+            f"Need at least {MIN_SPAN_FOR_GRADUAL} (better ≥ {RECOMMENDED_SPAN_FOR_GRADUAL}) "
+            "so soft-in/out can change height while XY still moves. Remount or re-capture."
+        )
+    elif span < RECOMMENDED_SPAN_FOR_GRADUAL:
+        if grade == "good":
+            grade = "marginal"
+        warnings.append("span_marginal")
+        gradual_hint = (
+            f"Span is {span} map units — usable but tight for gradual ramps. "
+            f"Aim for ≥ {RECOMMENDED_SPAN_FOR_GRADUAL} by adjusting mount height."
+        )
+    else:
+        gradual_hint = (
+            f"Span is {span} map units — enough headroom for gradual entry/exit "
+            "between clear travel and drawing height."
+        )
+
+    if press_below_contact is not None and press_below_contact < 0:
+        warnings.append("pen_down_above_contact")
+        if grade == "good":
+            grade = "marginal"
+        gradual_hint += " Pen down is above first contact; drawing may be light."
+
+    return {
+        "ok": grade != "invalid" and grade != "poor",
+        "grade": grade,
+        "span": span,
+        "pen_up": pen_up,
+        "pen_down": pen_down,
+        "contact": contact_h,
+        "lift_above_down": lift_above_down,
+        "press_below_contact": press_below_contact,
+        "mount_hint": mount_hint,
+        "gradual_hint": gradual_hint,
+        "warnings": warnings,
+        "sweet_contact_min": CONTACT_SWEET_MIN,
+        "sweet_contact_max": CONTACT_SWEET_MAX,
+        "min_span": MIN_SPAN_FOR_GRADUAL,
+        "recommended_span": RECOMMENDED_SPAN_FOR_GRADUAL,
+    }
+
+
+def finalize_pen_setup_heights(
+    *,
+    pen_up: int,
+    contact: int,
+    pen_down: int | None = None,
+    press_below_contact: int = DEFAULT_PRESS_BELOW_CONTACT,
+) -> dict:
+    """Derive pen_up / pen_down / pause_clearance from wizard captures."""
+    pen_up = int(pen_up)
+    contact = int(contact)
+    if not 0 <= contact <= 100:
+        raise ValueError("contact height must be 0–100")
+    if not 0 <= pen_up <= 100:
+        raise ValueError("pen_up must be 0–100")
+    if pen_up <= contact:
+        raise ValueError(
+            f"Pen up ({pen_up}) must be above first contact ({contact}). "
+            "Raise Z to the top before capturing contact, or remount the pen."
+        )
+
+    if pen_down is None:
+        press = max(0, int(press_below_contact))
+        pen_down = max(0, contact - press)
+    else:
+        pen_down = int(pen_down)
+
+    if pen_down > contact:
+        raise ValueError(
+            f"Drawing height ({pen_down}) cannot be above first contact ({contact})."
+        )
+    if pen_down >= pen_up:
+        raise ValueError(
+            f"Drawing height ({pen_down}) must be below pen up ({pen_up})."
+        )
+
+    # Pause clearance: raised after a pause, below full transit lift when possible.
+    pause = min(pen_up, pen_down + PAUSE_CLEARANCE_ABOVE_DOWN)
+    if pause <= pen_down:
+        pause = min(100, pen_down + 1)
+    if pause > pen_up:
+        pause = pen_up
+
+    evaluation = evaluate_pen_z_setup(
+        pen_up=pen_up,
+        pen_down=pen_down,
+        contact=contact,
+    )
+    return {
+        "pen_pos_up": pen_up,
+        "pen_pos_down": pen_down,
+        "pause_clearance_pos": int(pause),
+        "contact": contact,
+        "evaluation": evaluation,
+    }
 
 
 def contact_heights(
