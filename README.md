@@ -50,13 +50,67 @@ verify the configured bed dimensions before moving the carriage.
 
 ## Requirements
 
-- Linux with Python 3.12 or newer
+- Python 3.11 or newer on Linux, macOS, or Windows
 - An AxiDraw-compatible controller accessible through a serial device
   (developed and tested on the UUNA TEK ArtStation)
-- Membership in the `dialout` group, or an equivalent way to access the serial
-  device
+- Serial-device access: Linux needs membership in the `dialout` group; macOS
+  and Windows normally work out of the box (AxiDraw controllers enumerate as
+  a USB serial device — `COM3` on Windows, `/dev/cu.usbmodem*` on macOS)
 
-## Installation
+## Quick start
+
+The launcher scripts create a virtual environment, install dependencies, and
+generate a `.env` with a random token on first run — no manual setup needed.
+
+**Windows**
+
+1. Install Python 3.11+ from <https://www.python.org/downloads/> (tick
+   *Add python.exe to PATH*).
+2. Right-click `scripts\start_plotter_server.ps1` → *Run with PowerShell*.
+3. Open <http://127.0.0.1:8765/control>.
+
+**macOS**
+
+1. Install Python 3.11+ (<https://www.python.org/downloads/> or
+   `brew install python@3.12`).
+2. Double-click `scripts/start_plotter_server.command` (first time:
+   right-click → *Open*, or run `chmod +x scripts/start_plotter_server.command`
+   from a terminal).
+3. Open <http://127.0.0.1:8765/control>.
+
+**Linux**
+
+```bash
+git clone <repository-url> ~/plotter
+cd ~/plotter
+scripts/start_plotter_server.sh
+```
+
+Open <http://127.0.0.1:8765/control>. The launcher falls back to
+`sg dialout` when the caller is not in the `dialout` group.
+
+On every platform the first run creates `~/plotter/.env` with a random
+`PLOTTER_TOKEN` (the web control page shows the configured token; every
+request must carry it via the `X-Plotter-Token` header). The service binds to
+all interfaces so authenticated upload clients can reach it; use only on a
+trusted network unless you put it behind HTTPS and an appropriately
+configured proxy.
+
+## Serial port detection
+
+If `PLOTTER_PORT` is not set, the server scans the attached USB serial
+devices for the plotter (AxiDraw/EBB names first, then generic Arduino-style
+USB serials) and uses the single unambiguous match. If nothing is found it
+falls back to `/dev/ttyACM0` on Linux and leaves the port unset elsewhere.
+Set it explicitly in `.env` when auto-detection misses:
+
+```
+PLOTTER_PORT=COM3                    # Windows
+PLOTTER_PORT=/dev/cu.usbmodem1101    # macOS
+PLOTTER_PORT=/dev/ttyACM0            # Linux
+```
+
+## Manual installation (advanced)
 
 ```bash
 git clone <repository-url> ~/plotter
@@ -74,10 +128,14 @@ dimensions. Then start the service:
 scripts/start_plotter_server.sh
 ```
 
-Open `http://127.0.0.1:8765/control` on the plotter computer. The service
-currently binds to all interfaces so authenticated upload clients can reach it;
-use only on a trusted network unless you put it behind HTTPS and an
-appropriately configured proxy.
+## Running as an installed package
+
+`pip install .` (or `pip install -e .` for development) installs the
+`pencontrol` console script, which starts the server with the same defaults:
+
+```bash
+pencontrol
+```
 
 ## Operation
 

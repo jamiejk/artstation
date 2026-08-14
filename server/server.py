@@ -3,6 +3,21 @@
 All logic lives in the service and handler modules; this module owns the single source of truth for mutable runtime state and wires everything into the FastAPI application.
 """
 
+if __name__ == "__main__":
+    # Support `python -m server.server` / `python server/server.py`:
+    # runpy does not pre-import the module (only the package), so executing
+    # this file directly as __main__ would re-enter the documented
+    # service-module import cycle. Import under the real name first, then run.
+    import sys as _sys
+
+    from pathlib import Path as _Path
+
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
+    from server.server import main
+
+    main()
+    raise SystemExit(0)
+
 from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException, Request, Body
 
 from fastapi.responses import FileResponse
@@ -15,6 +30,8 @@ from typing import Optional, List
 from types import SimpleNamespace
 
 import os
+
+import sys
 
 import time
 
@@ -54,6 +71,7 @@ try:
     from server import auth
     from server import pen_calibration
     from server import pen_profiles
+    from server import platform_support
 except ImportError:
     import hardware
     import job_model
@@ -68,6 +86,7 @@ except ImportError:
     import auth
     import pen_calibration
     import pen_profiles
+    import platform_support
 
 try:
     from server.ink_dip import (
@@ -90,13 +109,29 @@ APP_NAME = "ArtStation Layer Plotter Server"
 
 BASE_DIR = Path.home() / "plotter"
 
-VERSION_PATH = BASE_DIR / "VERSION"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# .env fills gaps; real environment variables always win.  The deployed
+# layout keeps .env at ~/plotter/.env (== repo root), dev clones at the repo
+# root, so both are consulted.
+platform_support.load_env_file(BASE_DIR / ".env")
+
+platform_support.load_env_file(REPO_ROOT / ".env")
+
+# First run with no configured token: generate a random one and persist it.
+platform_support.ensure_token([REPO_ROOT / ".env", BASE_DIR / ".env"])
+
+VERSION_PATH = (
+    BASE_DIR / "VERSION"
+    if (BASE_DIR / "VERSION").exists()
+    else REPO_ROOT / "VERSION"
+)
 
 JOBS_DIR = BASE_DIR / "jobs"
 
 LOGS_DIR = BASE_DIR / "logs"
 
-STATIC_DIR = BASE_DIR / "server" / "static"
+STATIC_DIR = platform_support.resolve_static_dir(BASE_DIR, REPO_ROOT)
 
 POSITION_PATH = BASE_DIR / "plotter_position.json"
 
@@ -108,14 +143,13 @@ INK_WELL_SETTINGS_PATH = BASE_DIR / "plotter_ink_well_settings.json"
 
 PAPER_SETTINGS_PATH = BASE_DIR / "plotter_paper_settings.json"
 
-AXICLI = os.environ.get("AXICLI", str(BASE_DIR / "venv" / "bin" / "axicli"))
+AXICLI = platform_support.resolve_axicli(BASE_DIR, REPO_ROOT)
 
-AXICLI_SOFT_OUT = os.environ.get(
-    "AXICLI_SOFT_OUT",
-    str(BASE_DIR / "scripts" / "axicli-softout"),
+AXICLI_SOFT_OUT = platform_support.resolve_axicli_soft_out(BASE_DIR, REPO_ROOT)
+
+PLOTTER_PORT = platform_support.resolve_plotter_port(
+    "/dev/ttyACM0" if sys.platform.startswith("linux") else ""
 )
-
-PLOTTER_PORT = os.environ.get("PLOTTER_PORT", "/dev/ttyACM0")
 
 AXICLI_CONFIG = Path(os.environ.get("AXICLI_CONFIG", str(BASE_DIR / "axidraw_servo_conf.py")))
 
@@ -689,3 +723,12 @@ app.include_router(jobs_router)
 app.include_router(plotter_router)
 
 app.include_router(operator_router)
+
+
+def main() -> None:
+    """Start the server (``pencontrol`` console script / ``python -m server``)."""
+    import uvicorn
+
+    host = os.environ.get("PLOTTER_HTTP_HOST", "0.0.0.0")
+    port = int(os.environ.get("PLOTTER_HTTP_PORT", "8765"))
+    uvicorn.run(app, host=host, port=port)

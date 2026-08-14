@@ -9,7 +9,9 @@ single-responsibility modules around a small, state-owning application hub.
 leaf helpers (no `server` import; pure logic + persistence primitives)
   auth, state_store, settings_store, svg_utils, timing_log, settings,
   positioning, pen_profiles, job_model, ink_dip, pen_calibration,
-  hardware, plot_execution, job_runner, operator_console
+  hardware, plot_execution, job_runner, operator_console,
+  platform_support  .env loading, token bootstrap, cross-platform
+                   axicli/soft-out/port/static resolution
 
 services (import leaf helpers + `import server as srv`)
   settings_service     settings load/save/current + validators
@@ -118,6 +120,38 @@ one global scope: `const`/`let` state (`state`, `$`, `clamp`, the status sets,
 `function` declaration is global. The split is a pure boundary cut —
 concatenating the six files in order (minus their one-line header comments)
 reproduces the original single script byte-for-byte.
+
+## Cross-platform support
+
+The server runs on Linux, macOS, and Windows. `platform_support` owns the
+pieces that were previously hardcoded to a Linux/Unix layout, all resolved
+before the app starts:
+
+- `.env` files are loaded (real environment variables win); a missing
+  `PLOTTER_TOKEN` is generated randomly and persisted on first run, and the
+  `.env.example` placeholder token is replaced.
+- `AXICLI` defaults to an existing venv layout (`venv/bin` on Unix,
+  `venv\Scripts` on Windows), then `axicli` on `PATH`.
+- `AXICLI_SOFT_OUT` defaults to `[python, scripts/axicli_softout.py]`, a
+  Python replacement for the old bash wrapper that prepends
+  `vendor/axidraw-softout` to `sys.path` and runs `python -m axicli`.
+- `PLOTTER_PORT` is auto-detected from attached USB serial devices when unset,
+  falling back to `/dev/ttyACM0` on Linux (empty elsewhere).
+- `STATIC_DIR` resolves from `PLOTTER_STATIC_DIR`, the deployed
+  `~/plotter/server/static` layout, or the package's own `static/`.
+
+`server/__init__.py` re-exports `app` lazily (PEP 562), so `uvicorn server:app`
+works both from the repository root and from inside `server/` (the deployed
+flat layout), and `pip install .` produces a proper importable package with a
+`pencontrol` console script. `scripts/pencontrol_server.py` is the shared
+first-run launcher (creates the venv, installs dependencies, starts uvicorn);
+`scripts/start_plotter_server.sh` / `.command` / `.ps1` are thin per-OS
+wrappers around it. `scripts/plotctl` and `scripts/plotconsole` are
+platform-independent bash wrappers for the operator CLIs.
+
+Known limitation: a non-editable `pip install` of the wheel does not ship
+`vendor/axidraw-softout` or `scripts/`, so the soft-out fork is only wired up
+in repo/deployment layouts (clone, or `pip install -e .`).
 
 ## Running the tests
 

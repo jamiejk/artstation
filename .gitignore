@@ -10,6 +10,9 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+*.egg-info/
+dist/
+build/
 
 # Runtime state and generated output
 incoming/

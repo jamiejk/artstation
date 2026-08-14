@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# plotctl - PEN CONTROL operator CLI (platform-independent launcher).
 set -euo pipefail
 
-exec /home/jamie/plotter/venv/bin/python /home/jamie/plotter/scripts/plotctl.py "$@"
+project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+venv_py="$project_dir/venv/bin/python"
+if [ -x "$venv_py" ]; then
+    exec "$venv_py" "$project_dir/scripts/plotctl.py" "$@"
+fi
+exec python3 "$project_dir/scripts/plotctl.py" "$@"
